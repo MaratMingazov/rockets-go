@@ -2,7 +2,10 @@
 // It knows nothing about HTTP or the database.
 package domain
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Status is the lifecycle state of a rocket.
 type Status string
@@ -36,4 +39,52 @@ func NewPendingRocket(channel string) Rocket {
 		Channel: channel,
 		Status:  StatusPending,
 	}
+}
+
+// ApplyMessage returns the state after applying msg, which must be the next
+// message in order (LastAppliedMessageNumber + 1). The cursor and UpdatedAt
+// always advance, even if the event changes nothing else.
+// The receiver is not modified.
+func (r Rocket) ApplyMessage(msg ReceivedMessage) (Rocket, error) {
+	if msg.Channel != r.Channel {
+		return Rocket{}, fmt.Errorf("message for channel %s applied to rocket %s", msg.Channel, r.Channel)
+	}
+	if want := r.LastAppliedMessageNumber + 1; msg.MessageNumber != want {
+		return Rocket{}, fmt.Errorf("rocket %s expects message #%d, got #%d", r.Channel, want, msg.MessageNumber)
+	}
+
+	r.LastAppliedMessageNumber = msg.MessageNumber
+	r.UpdatedAt = msg.MessageTime
+
+	switch r.Status {
+	case StatusPending:
+		if e, ok := msg.Event.(Launched); ok {
+			r.Status = StatusLaunched
+			r.Type = e.Type
+			r.Mission = e.Mission
+			r.Speed = e.LaunchSpeed
+			r.LaunchedAt = msg.MessageTime
+		}
+	case StatusLaunched:
+		switch e := msg.Event.(type) {
+		case Launched:
+			// Already launched: a repeated launch changes nothing.
+		case SpeedIncreased:
+			r.Speed += e.By
+		case SpeedDecreased:
+			r.Speed -= e.By
+		case MissionChanged:
+			r.Mission = e.NewMission
+		case Exploded:
+			r.Status = StatusExploded
+			r.ExplosionReason = e.Reason
+		default:
+			return Rocket{}, fmt.Errorf("rocket %s: unknown event %T", r.Channel, msg.Event)
+		}
+	case StatusExploded:
+		// Terminal state: later events are ignored.
+	default:
+		return Rocket{}, fmt.Errorf("rocket %s has unknown status %q", r.Channel, r.Status)
+	}
+	return r, nil
 }
