@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,4 +58,21 @@ func parseMessageRequest(body io.Reader) (domain.ReceivedMessage, error) {
 		MessageTime:   m.MessageTime.UTC(),
 		Event:         event,
 	}, nil
+}
+
+// maxMessageBytes limits the size of a POST /messages body.
+const maxMessageBytes = 1 << 20 // 1 MiB
+
+func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
+	msg, err := parseMessageRequest(http.MaxBytesReader(w, r.Body, maxMessageBytes))
+	if err != nil {
+		writeProblem(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := h.messages.Receive(msg); err != nil {
+		log.Printf("receive message %s #%d: %v", msg.Channel, msg.MessageNumber, err)
+		writeProblem(w, r, http.StatusInternalServerError, "Internal error")
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
