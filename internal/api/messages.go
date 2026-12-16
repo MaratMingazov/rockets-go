@@ -9,13 +9,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/MaratMingazov/rockets-go/internal/codec"
 	"github.com/MaratMingazov/rockets-go/internal/domain"
 )
 
-// messageRequest is the body of POST /messages.
 type messageRequest struct {
 	Metadata messageMetadata `json:"metadata"`
 	Message  json.RawMessage `json:"message"`
@@ -28,8 +25,6 @@ type messageMetadata struct {
 	MessageType   string    `json:"messageType"`
 }
 
-// parseMessageRequest reads the body of POST /messages, validates it and
-// converts it into a domain message. Every error it returns is the client's fault.
 func parseMessageRequest(body io.Reader) (domain.ReceivedMessage, error) {
 	var req messageRequest
 	if err := json.NewDecoder(body).Decode(&req); err != nil {
@@ -37,9 +32,9 @@ func parseMessageRequest(body io.Reader) (domain.ReceivedMessage, error) {
 	}
 	m := req.Metadata
 
-	channel, err := uuid.Parse(m.Channel)
+	channel, err := parseChannel(m.Channel)
 	if err != nil {
-		return domain.ReceivedMessage{}, fmt.Errorf("%q must be a UUID, was %q", "channel", m.Channel)
+		return domain.ReceivedMessage{}, err
 	}
 	if m.MessageNumber < 1 {
 		return domain.ReceivedMessage{}, fmt.Errorf("%q must be at least 1, was %d", "messageNumber", m.MessageNumber)
@@ -53,14 +48,13 @@ func parseMessageRequest(body io.Reader) (domain.ReceivedMessage, error) {
 	}
 
 	return domain.ReceivedMessage{
-		Channel:       channel.String(),
+		Channel:       channel,
 		MessageNumber: m.MessageNumber,
 		MessageTime:   m.MessageTime.UTC(),
 		Event:         event,
 	}, nil
 }
 
-// MessageReceiver accepts a parsed message for processing.
 type MessageReceiver interface {
 	Receive(msg domain.ReceivedMessage) error
 }

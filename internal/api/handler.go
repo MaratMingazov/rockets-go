@@ -1,16 +1,13 @@
-// Package api is the HTTP layer of the service: routing, request parsing and responses.
 package api
 
 import "net/http"
 
-// Handler serves the HTTP API.
 type Handler struct {
 	messages MessageReceiver
-	rockets  RocketLister
+	rockets  RocketReader
 }
 
-// NewHandler returns a Handler that passes incoming messages to messages.
-func NewHandler(messages MessageReceiver, rockets RocketLister) *Handler {
+func NewHandler(messages MessageReceiver, rockets RocketReader) *Handler {
 	return &Handler{messages: messages, rockets: rockets}
 }
 
@@ -20,6 +17,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /health", health)
 	mux.HandleFunc("POST /messages", h.postMessage)
 	mux.HandleFunc("GET /rockets", h.listRockets)
+	mux.HandleFunc("GET /rockets/{channel}", h.getRocket)
 	return mux
 }
 

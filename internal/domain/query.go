@@ -1,5 +1,7 @@
 package domain
 
+import "errors"
+
 type SortField string
 
 const (
@@ -17,11 +19,6 @@ const (
 	OrderDesc SortOrder = "desc"
 )
 
-// RocketQuery selects and orders rockets in a rocket list.
-// PENDING rockets are never listed.
-//
-// Status "" and nil MinSpeed or MaxSpeed mean "no filter"; the speed bounds
-// are inclusive. Sort and Order have no meaningful zero value and must be set.
 type RocketQuery struct {
 	Status   Status
 	MinSpeed *int64
@@ -29,3 +26,5 @@ type RocketQuery struct {
 	Sort     SortField
 	Order    SortOrder
 }
+
+var ErrRocketNotFound = errors.New("rocket not found")

@@ -26,28 +26,43 @@ func (r *recordingReceiver) Receive(msg domain.ReceivedMessage) error {
 	return r.err
 }
 
-// recordingLister remembers every query it gets and returns rockets and err from ListRockets.
-type recordingLister struct {
-	queries []domain.RocketQuery
-	rockets []domain.Rocket
-	err     error
+// recordingReader remembers every call and serves rockets from its rockets field.
+// If err is set, every method returns it.
+type recordingReader struct {
+	queries  []domain.RocketQuery
+	channels []string
+	rockets  []domain.Rocket
+	err      error
 }
 
-func (l *recordingLister) ListRockets(q domain.RocketQuery) ([]domain.Rocket, error) {
-	l.queries = append(l.queries, q)
-	return l.rockets, l.err
+func (f *recordingReader) ListRockets(q domain.RocketQuery) ([]domain.Rocket, error) {
+	f.queries = append(f.queries, q)
+	return f.rockets, f.err
+}
+
+func (f *recordingReader) FindRocket(channel string) (domain.Rocket, error) {
+	f.channels = append(f.channels, channel)
+	if f.err != nil {
+		return domain.Rocket{}, f.err
+	}
+	for _, r := range f.rockets {
+		if r.Channel == channel {
+			return r, nil
+		}
+	}
+	return domain.Rocket{}, domain.ErrRocketNotFound
 }
 
 // serve sends a request through the API routes, with receiver for POST /messages,
 // and returns the recorded response.
 func serve(receiver api.MessageReceiver, method, target, body string) *httptest.ResponseRecorder {
-	return serveHandler(api.NewHandler(receiver, &recordingLister{}), method, target, body)
+	return serveHandler(api.NewHandler(receiver, &recordingReader{}), method, target, body)
 }
 
-// getRockets sends GET target through the API routes, with lister for GET /rockets,
+// getRockets sends GET target through the API routes, with reader for the /rockets endpoints,
 // and returns the recorded response.
-func getRockets(lister api.RocketLister, target string) *httptest.ResponseRecorder {
-	return serveHandler(api.NewHandler(&recordingReceiver{}, lister), http.MethodGet, target, "")
+func getRockets(reader api.RocketReader, target string) *httptest.ResponseRecorder {
+	return serveHandler(api.NewHandler(&recordingReceiver{}, reader), http.MethodGet, target, "")
 }
 
 // serveHandler sends a request through the routes of h and returns the recorded response.
@@ -192,7 +207,7 @@ func TestMessagesRejectsGet(t *testing.T) {
 }
 
 func TestListRockets(t *testing.T) {
-	lister := &recordingLister{rockets: []domain.Rocket{{
+	lister := &recordingReader{rockets: []domain.Rocket{{
 		Channel:    "193270a9-c9cf-404a-8f83-838e71d9ae67",
 		Status:     domain.StatusLaunched,
 		Type:       "Falcon-9",
@@ -233,7 +248,7 @@ func TestListRockets(t *testing.T) {
 }
 
 func TestListRocketsEmpty(t *testing.T) {
-	rec := getRockets(&recordingLister{rockets: nil}, "/rockets")
+	rec := getRockets(&recordingReader{rockets: nil}, "/rockets")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body)
@@ -264,7 +279,7 @@ func TestListRocketsRejectsInvalidQuery(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lister := &recordingLister{}
+			lister := &recordingReader{}
 
 			rec := getRockets(lister, tt.target)
 
@@ -280,7 +295,7 @@ func TestListRocketsRejectsInvalidQuery(t *testing.T) {
 }
 
 func TestListRocketsHidesListerError(t *testing.T) {
-	lister := &recordingLister{err: errors.New("database is down")}
+	lister := &recordingReader{err: errors.New("database is down")}
 
 	rec := getRockets(lister, "/rockets")
 
@@ -295,5 +310,103 @@ func TestRocketsRejectsPost(t *testing.T) {
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+// rocketChannel is the channel of the rocket that the GET /rockets/{channel} tests look up.
+const rocketChannel = "193270a9-c9cf-404a-8f83-838e71d9ae67"
+
+func TestGetRocket(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{
+			name:   "canonical channel",
+			target: "/rockets/" + rocketChannel,
+		},
+		{
+			name:   "upper-case channel is converted to the canonical form",
+			target: "/rockets/" + strings.ToUpper(rocketChannel),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := &recordingReader{rockets: []domain.Rocket{{
+				Channel:    rocketChannel,
+				Status:     domain.StatusExploded,
+				Type:       "Falcon-9",
+				Mission:    "ARTEMIS",
+				Speed:      500,
+				LaunchedAt: time.Date(2022, 2, 2, 18, 39, 5, 0, time.UTC),
+				UpdatedAt:  time.Date(2022, 2, 2, 18, 45, 0, 0, time.UTC),
+			}}}
+
+			rec := getRockets(reader, tt.target)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want %q", got, "application/json")
+			}
+			// The rocket is the top-level object, not wrapped like in GET /rockets.
+			var body struct {
+				Channel string `json:"channel"`
+				Status  string `json:"status"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			if body.Channel != rocketChannel || body.Status != "EXPLODED" {
+				t.Errorf("body = %+v, want channel %s with status EXPLODED", body, rocketChannel)
+			}
+			if want := []string{rocketChannel}; !slices.Equal(reader.channels, want) {
+				t.Errorf("channels = %q, want %q", reader.channels, want)
+			}
+		})
+	}
+}
+
+func TestGetRocketNotFound(t *testing.T) {
+	rec := getRockets(&recordingReader{}, "/rockets/"+rocketChannel)
+
+	p := checkProblem(t, rec, http.StatusNotFound)
+	if want := "Rocket " + rocketChannel + " not found"; p.Detail != want {
+		t.Errorf("detail = %q, want %q", p.Detail, want)
+	}
+}
+
+func TestGetRocketRejectsInvalidChannel(t *testing.T) {
+	reader := &recordingReader{}
+
+	rec := getRockets(reader, "/rockets/nope")
+
+	p := checkProblem(t, rec, http.StatusBadRequest)
+	if want := `"channel" must be a UUID, was "nope"`; p.Detail != want {
+		t.Errorf("detail = %q, want %q", p.Detail, want)
+	}
+	if len(reader.channels) != 0 {
+		t.Errorf("channels = %q, want none", reader.channels)
+	}
+}
+
+func TestGetRocketHidesReaderError(t *testing.T) {
+	reader := &recordingReader{err: errors.New("database is down")}
+
+	rec := getRockets(reader, "/rockets/"+rocketChannel)
+
+	p := checkProblem(t, rec, http.StatusInternalServerError)
+	if p.Detail != "Internal error" {
+		t.Errorf("detail = %q, want %q", p.Detail, "Internal error")
+	}
+}
+
+func TestGetRocketPathMustBeOneSegment(t *testing.T) {
+	rec := getRockets(&recordingReader{}, "/rockets/"+rocketChannel+"/extra")
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"github.com/MaratMingazov/rockets-go/internal/domain"
 )
 
-// logReceiver only logs incoming messages. The in-memory store replaces it in step 4.2.
 type logReceiver struct{}
 
 func (logReceiver) Receive(msg domain.ReceivedMessage) error {
@@ -16,11 +15,14 @@ func (logReceiver) Receive(msg domain.ReceivedMessage) error {
 	return nil
 }
 
-// noRockets lists no rockets. The PostgreSQL store replaces it in step 5.
 type noRockets struct{}
 
 func (noRockets) ListRockets(domain.RocketQuery) ([]domain.Rocket, error) {
 	return nil, nil
+}
+
+func (noRockets) FindRocket(string) (domain.Rocket, error) {
+	return domain.Rocket{}, domain.ErrRocketNotFound
 }
 
 func main() {
