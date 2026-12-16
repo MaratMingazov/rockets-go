@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,11 +26,35 @@ func (r *recordingReceiver) Receive(msg domain.ReceivedMessage) error {
 	return r.err
 }
 
-// serve sends a request through the API routes and returns the recorded response.
+// recordingLister remembers every query it gets and returns rockets and err from ListRockets.
+type recordingLister struct {
+	queries []domain.RocketQuery
+	rockets []domain.Rocket
+	err     error
+}
+
+func (l *recordingLister) ListRockets(q domain.RocketQuery) ([]domain.Rocket, error) {
+	l.queries = append(l.queries, q)
+	return l.rockets, l.err
+}
+
+// serve sends a request through the API routes, with receiver for POST /messages,
+// and returns the recorded response.
 func serve(receiver api.MessageReceiver, method, target, body string) *httptest.ResponseRecorder {
+	return serveHandler(api.NewHandler(receiver, &recordingLister{}), method, target, body)
+}
+
+// getRockets sends GET target through the API routes, with lister for GET /rockets,
+// and returns the recorded response.
+func getRockets(lister api.RocketLister, target string) *httptest.ResponseRecorder {
+	return serveHandler(api.NewHandler(&recordingReceiver{}, lister), http.MethodGet, target, "")
+}
+
+// serveHandler sends a request through the routes of h and returns the recorded response.
+func serveHandler(h *api.Handler, method, target, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	rec := httptest.NewRecorder()
-	api.NewHandler(receiver).Routes().ServeHTTP(rec, req)
+	h.Routes().ServeHTTP(rec, req)
 	return rec
 }
 
@@ -160,6 +185,113 @@ func TestPostMessageHidesReceiverError(t *testing.T) {
 
 func TestMessagesRejectsGet(t *testing.T) {
 	rec := serve(&recordingReceiver{}, http.MethodGet, "/messages", "")
+
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+func TestListRockets(t *testing.T) {
+	lister := &recordingLister{rockets: []domain.Rocket{{
+		Channel:    "193270a9-c9cf-404a-8f83-838e71d9ae67",
+		Status:     domain.StatusLaunched,
+		Type:       "Falcon-9",
+		Mission:    "ARTEMIS",
+		Speed:      500,
+		LaunchedAt: time.Date(2022, 2, 2, 18, 39, 5, 0, time.UTC),
+		UpdatedAt:  time.Date(2022, 2, 2, 18, 39, 5, 0, time.UTC),
+	}}}
+
+	rec := getRockets(lister, "/rockets?sort=speed&order=asc&minSpeed=100")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want %q", got, "application/json")
+	}
+	var body struct {
+		Rockets []struct {
+			Channel string `json:"channel"`
+		} `json:"rockets"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(body.Rockets) != 1 || body.Rockets[0].Channel != "193270a9-c9cf-404a-8f83-838e71d9ae67" {
+		t.Errorf("rockets = %+v, want the one rocket from the lister", body.Rockets)
+	}
+
+	want := []domain.RocketQuery{{
+		MinSpeed: new(int64(100)),
+		Sort:     domain.SortBySpeed,
+		Order:    domain.OrderAsc,
+	}}
+	if !reflect.DeepEqual(lister.queries, want) {
+		t.Errorf("queries = %+v, want %+v", lister.queries, want)
+	}
+}
+
+func TestListRocketsEmpty(t *testing.T) {
+	rec := getRockets(&recordingLister{rockets: nil}, "/rockets")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body)
+	}
+	if got, want := rec.Body.String(), `{"rockets":[]}`+"\n"; got != want {
+		t.Errorf("body = %q, want %q", got, want)
+	}
+}
+
+func TestListRocketsRejectsInvalidQuery(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+		// wantDetail must be a part of the problem detail.
+		wantDetail string
+	}{
+		{
+			name:       "unknown sort",
+			target:     "/rockets?sort=name",
+			wantDetail: `"sort" must be one of`,
+		},
+		{
+			name:       "minSpeed is not a number",
+			target:     "/rockets?minSpeed=fast",
+			wantDetail: `"minSpeed" must be an integer`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lister := &recordingLister{}
+
+			rec := getRockets(lister, tt.target)
+
+			p := checkProblem(t, rec, http.StatusBadRequest)
+			if !strings.Contains(p.Detail, tt.wantDetail) {
+				t.Errorf("detail = %q, want it to contain %q", p.Detail, tt.wantDetail)
+			}
+			if len(lister.queries) != 0 {
+				t.Errorf("queries = %+v, want none", lister.queries)
+			}
+		})
+	}
+}
+
+func TestListRocketsHidesListerError(t *testing.T) {
+	lister := &recordingLister{err: errors.New("database is down")}
+
+	rec := getRockets(lister, "/rockets")
+
+	p := checkProblem(t, rec, http.StatusInternalServerError)
+	if p.Detail != "Internal error" {
+		t.Errorf("detail = %q, want %q", p.Detail, "Internal error")
+	}
+}
+
+func TestRocketsRejectsPost(t *testing.T) {
+	rec := serve(&recordingReceiver{}, http.MethodPost, "/rockets", "")
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)

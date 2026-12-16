@@ -2,6 +2,8 @@ package api
 
 import (
 	"fmt"
+	"log"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -125,4 +127,25 @@ func newRocketResponse(r domain.Rocket) rocketResponse {
 		resp.ExplosionReason = &r.ExplosionReason
 	}
 	return resp
+}
+
+// RocketLister returns the rockets that match a query, in the query's order.
+// PENDING rockets are never returned.
+type RocketLister interface {
+	ListRockets(q domain.RocketQuery) ([]domain.Rocket, error)
+}
+
+func (h *Handler) listRockets(w http.ResponseWriter, r *http.Request) {
+	q, err := parseRocketQuery(r.URL.Query())
+	if err != nil {
+		writeProblem(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	rockets, err := h.rockets.ListRockets(q)
+	if err != nil {
+		log.Printf("list rockets: %v", err)
+		writeProblem(w, r, http.StatusInternalServerError, "Internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, newRocketsResponse(rockets))
 }
