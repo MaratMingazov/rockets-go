@@ -60,6 +60,11 @@ func parseMessageRequest(body io.Reader) (domain.ReceivedMessage, error) {
 	}, nil
 }
 
+// MessageReceiver accepts a parsed message for processing.
+type MessageReceiver interface {
+	Receive(msg domain.ReceivedMessage) error
+}
+
 // maxMessageBytes limits the size of a POST /messages body.
 const maxMessageBytes = 1 << 20 // 1 MiB
 

@@ -1,16 +1,7 @@
 // Package api is the HTTP layer of the service: routing, request parsing and responses.
 package api
 
-import (
-	"net/http"
-
-	"github.com/MaratMingazov/rockets-go/internal/domain"
-)
-
-// MessageReceiver accepts a parsed message for processing.
-type MessageReceiver interface {
-	Receive(msg domain.ReceivedMessage) error
-}
+import "net/http"
 
 // Handler serves the HTTP API.
 type Handler struct {
