@@ -1,6 +1,8 @@
 .DEFAULT_GOAL := build
 
-.PHONY: fmt vet test build run clean
+export DATABASE_URL ?= postgres://rockets@localhost:5432/rockets
+
+.PHONY: fmt vet test build run clean db-up db-down
 
 fmt:
 	go fmt ./...
@@ -19,3 +21,9 @@ run:
 
 clean:
 	rm -f rockets
+
+db-up:
+	docker compose up -d --wait
+
+db-down:
+	docker compose down
