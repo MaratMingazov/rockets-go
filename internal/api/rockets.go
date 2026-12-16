@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MaratMingazov/rockets-go/internal/domain"
 )
@@ -78,4 +79,50 @@ func parseSpeed(name, value string) (*int64, error) {
 		return nil, fmt.Errorf("%q must be an integer, was %q", name, value)
 	}
 	return &v, nil
+}
+
+// rocketsResponse is the body of GET /rockets.
+// The rockets are wrapped in an object to leave room for pagination.
+type rocketsResponse struct {
+	Rockets []rocketResponse `json:"rockets"`
+}
+
+// rocketResponse is a rocket as the API shows it.
+type rocketResponse struct {
+	Channel         string        `json:"channel"`
+	Type            string        `json:"type"`
+	Mission         string        `json:"mission"`
+	Speed           int64         `json:"speed"`
+	Status          domain.Status `json:"status"`
+	ExplosionReason *string       `json:"explosionReason"`
+	LaunchedAt      time.Time     `json:"launchedAt"`
+	UpdatedAt       time.Time     `json:"updatedAt"`
+}
+
+// newRocketsResponse converts rockets into the body of GET /rockets.
+// No rockets give an empty array, never null.
+func newRocketsResponse(rockets []domain.Rocket) rocketsResponse {
+	resp := rocketsResponse{Rockets: make([]rocketResponse, 0, len(rockets))}
+	for _, r := range rockets {
+		resp.Rockets = append(resp.Rockets, newRocketResponse(r))
+	}
+	return resp
+}
+
+// newRocketResponse converts a launched or exploded rocket into its API form.
+// ExplosionReason is null unless the rocket has exploded.
+func newRocketResponse(r domain.Rocket) rocketResponse {
+	resp := rocketResponse{
+		Channel:    r.Channel,
+		Type:       r.Type,
+		Mission:    r.Mission,
+		Speed:      r.Speed,
+		Status:     r.Status,
+		LaunchedAt: r.LaunchedAt,
+		UpdatedAt:  r.UpdatedAt,
+	}
+	if r.ExplosionReason != "" {
+		resp.ExplosionReason = &r.ExplosionReason
+	}
+	return resp
 }

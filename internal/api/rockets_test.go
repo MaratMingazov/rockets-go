@@ -1,10 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MaratMingazov/rockets-go/internal/domain"
 )
@@ -132,5 +134,76 @@ func TestParseRocketQueryRejects(t *testing.T) {
 				t.Errorf("parseRocketQuery() error = %q, want %q", got, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestNewRocketsResponse(t *testing.T) {
+	launched := domain.Rocket{
+		Channel:                  "193270a9-c9cf-404a-8f83-838e71d9ae67",
+		Status:                   domain.StatusLaunched,
+		Type:                     "Falcon-9",
+		Mission:                  "ARTEMIS",
+		Speed:                    500,
+		LaunchedAt:               time.Date(2022, 2, 2, 18, 39, 5, 863370000, time.UTC),
+		UpdatedAt:                time.Date(2022, 2, 2, 18, 40, 0, 0, time.UTC),
+		LastAppliedMessageNumber: 3,
+	}
+	exploded := launched
+	exploded.Status = domain.StatusExploded
+	exploded.ExplosionReason = "PRESSURE_VESSEL_FAILURE"
+
+	tests := []struct {
+		name    string
+		rockets []domain.Rocket
+		want    string
+	}{
+		{
+			name:    "launched rocket has null explosionReason, cursor is not shown",
+			rockets: []domain.Rocket{launched},
+			want:    `{"rockets":[{"channel":"193270a9-c9cf-404a-8f83-838e71d9ae67","type":"Falcon-9","mission":"ARTEMIS","speed":500,"status":"LAUNCHED","explosionReason":null,"launchedAt":"2022-02-02T18:39:05.86337Z","updatedAt":"2022-02-02T18:40:00Z"}]}`,
+		},
+		{
+			name:    "exploded rocket has explosionReason",
+			rockets: []domain.Rocket{exploded},
+			want:    `{"rockets":[{"channel":"193270a9-c9cf-404a-8f83-838e71d9ae67","type":"Falcon-9","mission":"ARTEMIS","speed":500,"status":"EXPLODED","explosionReason":"PRESSURE_VESSEL_FAILURE","launchedAt":"2022-02-02T18:39:05.86337Z","updatedAt":"2022-02-02T18:40:00Z"}]}`,
+		},
+		{
+			name:    "order of rockets is kept",
+			rockets: []domain.Rocket{exploded, launched},
+			want:    `{"rockets":[{"channel":"193270a9-c9cf-404a-8f83-838e71d9ae67","type":"Falcon-9","mission":"ARTEMIS","speed":500,"status":"EXPLODED","explosionReason":"PRESSURE_VESSEL_FAILURE","launchedAt":"2022-02-02T18:39:05.86337Z","updatedAt":"2022-02-02T18:40:00Z"},{"channel":"193270a9-c9cf-404a-8f83-838e71d9ae67","type":"Falcon-9","mission":"ARTEMIS","speed":500,"status":"LAUNCHED","explosionReason":null,"launchedAt":"2022-02-02T18:39:05.86337Z","updatedAt":"2022-02-02T18:40:00Z"}]}`,
+		},
+		{
+			name:    "no rockets give an empty array",
+			rockets: []domain.Rocket{},
+			want:    `{"rockets":[]}`,
+		},
+		{
+			name:    "nil slice gives an empty array too",
+			rockets: nil,
+			want:    `{"rockets":[]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(newRocketsResponse(tt.rockets))
+			if err != nil {
+				t.Fatalf("json.Marshal() error = %v", err)
+			}
+			if got := string(body); got != tt.want {
+				t.Errorf("body =\n %s\nwant\n %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewRocketResponseDoesNotShareExplosionReason(t *testing.T) {
+	rocket := domain.Rocket{Status: domain.StatusExploded, ExplosionReason: "ENGINE_FAILURE"}
+
+	resp := newRocketResponse(rocket)
+	rocket.ExplosionReason = "changed after conversion"
+
+	if got := *resp.ExplosionReason; got != "ENGINE_FAILURE" {
+		t.Errorf("ExplosionReason = %q, want %q", got, "ENGINE_FAILURE")
 	}
 }

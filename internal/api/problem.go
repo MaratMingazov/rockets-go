@@ -1,8 +1,6 @@
 package api
 
 import (
-	"encoding/json"
-	"log"
 	"net/http"
 )
 
@@ -25,9 +23,5 @@ func writeProblem(w http.ResponseWriter, r *http.Request, status int, detail str
 		Detail:   detail,
 		Instance: r.URL.Path,
 	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(p); err != nil {
-		log.Printf("write problem response: %v", err)
-	}
+	writeBody(w, status, "application/problem+json", p)
 }
