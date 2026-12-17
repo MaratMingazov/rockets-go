@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,7 +22,7 @@ type recordingReceiver struct {
 	err      error
 }
 
-func (r *recordingReceiver) Receive(msg domain.ReceivedMessage) error {
+func (r *recordingReceiver) Receive(ctx context.Context, msg domain.ReceivedMessage) error {
 	r.received = append(r.received, msg)
 	return r.err
 }
@@ -35,12 +36,12 @@ type recordingReader struct {
 	err      error
 }
 
-func (f *recordingReader) ListRockets(q domain.RocketQuery) ([]domain.Rocket, error) {
+func (f *recordingReader) ListRockets(ctx context.Context, q domain.RocketQuery) ([]domain.Rocket, error) {
 	f.queries = append(f.queries, q)
 	return f.rockets, f.err
 }
 
-func (f *recordingReader) FindRocket(channel string) (domain.Rocket, error) {
+func (f *recordingReader) FindRocket(ctx context.Context, channel string) (domain.Rocket, error) {
 	f.channels = append(f.channels, channel)
 	if f.err != nil {
 		return domain.Rocket{}, f.err

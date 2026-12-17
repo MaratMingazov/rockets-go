@@ -18,18 +18,18 @@ import (
 
 type logReceiver struct{}
 
-func (logReceiver) Receive(msg domain.ReceivedMessage) error {
+func (logReceiver) Receive(ctx context.Context, msg domain.ReceivedMessage) error {
 	log.Printf("received %+v", msg)
 	return nil
 }
 
 type noRockets struct{}
 
-func (noRockets) ListRockets(domain.RocketQuery) ([]domain.Rocket, error) {
+func (noRockets) ListRockets(context.Context, domain.RocketQuery) ([]domain.Rocket, error) {
 	return nil, nil
 }
 
-func (noRockets) FindRocket(string) (domain.Rocket, error) {
+func (noRockets) FindRocket(context.Context, string) (domain.Rocket, error) {
 	return domain.Rocket{}, domain.ErrRocketNotFound
 }
 

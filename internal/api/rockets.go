@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -115,8 +116,8 @@ func newRocketResponse(r domain.Rocket) rocketResponse {
 }
 
 type RocketReader interface {
-	ListRockets(q domain.RocketQuery) ([]domain.Rocket, error)
-	FindRocket(channel string) (domain.Rocket, error)
+	ListRockets(ctx context.Context, q domain.RocketQuery) ([]domain.Rocket, error)
+	FindRocket(ctx context.Context, channel string) (domain.Rocket, error)
 }
 
 func (h *Handler) listRockets(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +126,7 @@ func (h *Handler) listRockets(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	rockets, err := h.rockets.ListRockets(q)
+	rockets, err := h.rockets.ListRockets(r.Context(), q)
 	if err != nil {
 		log.Printf("list rockets: %v", err)
 		writeProblem(w, r, http.StatusInternalServerError, "Internal error")
@@ -140,7 +141,7 @@ func (h *Handler) getRocket(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	rocket, err := h.rockets.FindRocket(channel)
+	rocket, err := h.rockets.FindRocket(r.Context(), channel)
 	if errors.Is(err, domain.ErrRocketNotFound) {
 		writeProblem(w, r, http.StatusNotFound, fmt.Sprintf("Rocket %s not found", channel))
 		return

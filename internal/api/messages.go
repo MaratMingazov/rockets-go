@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +57,7 @@ func parseMessageRequest(body io.Reader) (domain.ReceivedMessage, error) {
 }
 
 type MessageReceiver interface {
-	Receive(msg domain.ReceivedMessage) error
+	Receive(ctx context.Context, msg domain.ReceivedMessage) error
 }
 
 // maxMessageBytes limits the size of a POST /messages body.
@@ -68,7 +69,7 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.messages.Receive(msg); err != nil {
+	if err := h.messages.Receive(r.Context(), msg); err != nil {
 		log.Printf("receive message %s #%d: %v", msg.Channel, msg.MessageNumber, err)
 		writeProblem(w, r, http.StatusInternalServerError, "Internal error")
 		return
