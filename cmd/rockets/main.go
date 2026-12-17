@@ -23,16 +23,6 @@ func (logReceiver) Receive(ctx context.Context, msg domain.ReceivedMessage) erro
 	return nil
 }
 
-type noRockets struct{}
-
-func (noRockets) ListRockets(context.Context, domain.RocketQuery) ([]domain.Rocket, error) {
-	return nil, nil
-}
-
-func (noRockets) FindRocket(context.Context, string) (domain.Rocket, error) {
-	return domain.Rocket{}, domain.ErrRocketNotFound
-}
-
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -63,7 +53,8 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
-	handler := api.NewHandler(logReceiver{}, noRockets{})
+	st := store.New(pool)
+	handler := api.NewHandler(logReceiver{}, st)
 
 	addr := ":8088"
 	log.Printf("rockets listening on %s", addr)
