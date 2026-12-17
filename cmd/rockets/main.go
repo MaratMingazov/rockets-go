@@ -13,6 +13,7 @@ import (
 
 	"github.com/MaratMingazov/rockets-go/internal/api"
 	"github.com/MaratMingazov/rockets-go/internal/domain"
+	"github.com/MaratMingazov/rockets-go/internal/store"
 )
 
 type logReceiver struct{}
@@ -56,6 +57,10 @@ func run() error {
 	defer cancel()
 	if err := pool.Ping(pingCtx); err != nil {
 		return fmt.Errorf("connect to database: %w", err)
+	}
+
+	if err := store.Migrate(ctx, pool); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
 	}
 
 	handler := api.NewHandler(logReceiver{}, noRockets{})
