@@ -152,3 +152,35 @@ func requireNotNegative(field string, v *int64) (int64, error) {
 	}
 	return *v, nil
 }
+
+func Encode(e domain.Event) (string, json.RawMessage, error) {
+	var (
+		messageType string
+		w           any
+	)
+	switch e := e.(type) {
+	case domain.Launched:
+		messageType = RocketLaunched
+		w = &launchedWire{Type: &e.Type, LaunchSpeed: &e.LaunchSpeed, Mission: &e.Mission}
+	case domain.SpeedIncreased:
+		messageType = RocketSpeedIncreased
+		w = &speedIncreasedWire{By: &e.By}
+	case domain.SpeedDecreased:
+		messageType = RocketSpeedDecreased
+		w = &speedDecreasedWire{By: &e.By}
+	case domain.Exploded:
+		messageType = RocketExploded
+		w = &explodedWire{Reason: &e.Reason}
+	case domain.MissionChanged:
+		messageType = RocketMissionChanged
+		w = &missionChangedWire{NewMission: &e.NewMission}
+	default:
+		return "", nil, fmt.Errorf("encode event: unknown event %T", e)
+	}
+
+	payload, err := json.Marshal(w)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode %s: %w", messageType, err)
+	}
+	return messageType, payload, nil
+}

@@ -192,3 +192,65 @@ func TestParseRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestEncode(t *testing.T) {
+	tests := []struct {
+		event    domain.Event
+		wantType string
+		wantJSON string
+	}{
+		{
+			event:    domain.Launched{Type: "Falcon-9", LaunchSpeed: 500, Mission: "ARTEMIS"},
+			wantType: codec.RocketLaunched,
+			wantJSON: `{"type":"Falcon-9","launchSpeed":500,"mission":"ARTEMIS"}`,
+		},
+		{
+			event:    domain.SpeedIncreased{By: 3000},
+			wantType: codec.RocketSpeedIncreased,
+			wantJSON: `{"by":3000}`,
+		},
+		{
+			event:    domain.SpeedDecreased{By: 0},
+			wantType: codec.RocketSpeedDecreased,
+			wantJSON: `{"by":0}`,
+		},
+		{
+			event:    domain.Exploded{Reason: "PRESSURE_VESSEL_FAILURE"},
+			wantType: codec.RocketExploded,
+			wantJSON: `{"reason":"PRESSURE_VESSEL_FAILURE"}`,
+		},
+		{
+			event:    domain.MissionChanged{NewMission: "SHUTTLE_MIR"},
+			wantType: codec.RocketMissionChanged,
+			wantJSON: `{"newMission":"SHUTTLE_MIR"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.wantType, func(t *testing.T) {
+			gotType, payload, err := codec.Encode(tt.event)
+			if err != nil {
+				t.Fatalf("Encode() error = %v", err)
+			}
+			if gotType != tt.wantType {
+				t.Errorf("messageType = %q, want %q", gotType, tt.wantType)
+			}
+			if string(payload) != tt.wantJSON {
+				t.Errorf("payload = %s, want %s", payload, tt.wantJSON)
+			}
+
+			back, err := codec.Parse(gotType, payload)
+			if err != nil {
+				t.Fatalf("Parse(Encode()) error = %v", err)
+			}
+			if back != tt.event {
+				t.Errorf("Parse(Encode()) = %#v, want %#v", back, tt.event)
+			}
+		})
+	}
+}
+
+func TestEncodeRejectsNil(t *testing.T) {
+	if _, _, err := codec.Encode(nil); err == nil {
+		t.Fatal("Encode(nil) error = nil, want an error")
+	}
+}
