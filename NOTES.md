@@ -87,7 +87,8 @@ curl -i -X POST localhost:8088/messages -d '{oops'
 | `InvalidMessageException` | Ошибка-маркер `var ErrInvalidMessage = errors.New(...)`, заворачивается через `%w` |
 | `Long?`, `Instant?` | `*int64`, `*time.Time` или `pgtype.*` |
 | `@JsonProperty("x")` | Тег поля `` `json:"x"` `` |
-| `JdbcClient`, `@Transactional` | `pgx/v5` + `pgxpool`, транзакция явно: `Begin` / `Commit` / `Rollback` |
+| `JdbcClient`, `@Transactional` | `pgx/v5` + `pgxpool`, транзакция явно: `Begin` / `Commit` / `Rollback`; репозиторий поверх транзакции — `store.New(tx)` через интерфейс `DBTX` |
+| `Propagation.MANDATORY` | Нет. `FOR UPDATE` вне транзакции молча не блокирует — ловят соглашения, ревью, тест на конкурентность |
 | Flyway | `goose` как библиотека, миграции зашиты в бинарник через `//go:embed`, применяются при старте |
 | HikariCP (`DataSource`) | `pgxpool.Pool`: один на приложение, создаётся в `main`, передаётся в конструкторы |
 | JDBC | `database/sql` (общий API) — у нас только мост для `goose`; основной код — родной API `pgx` |
@@ -128,7 +129,7 @@ docker-compose.yml      Postgres для ручного запуска (тест�
   - [x] 4.3 `GET /rockets/{channel}`: `r.PathValue`, `parseChannel`, `domain.ErrRocketNotFound` + `errors.Is`,
     404 в формате Problem Details; `RocketLister` → `RocketReader`.
   - [ ] ~~4.4 404/405 от `ServeMux` → Problem Details~~ — отложено до middleware на шаге 8 (см. «Отложено»).
-- [ ] 5. **PostgreSQL** — миграция, репозитории, тесты на testcontainers. *`context.Context`, пул, сканирование строк.*
+- [x] 5. **PostgreSQL** — миграция, репозитории, тесты на testcontainers. *`context.Context`, пул, сканирование строк.*
   - [x] 5.1 Postgres в `docker-compose.yml`, `pgxpool` в `main.go`, адрес БД из `DATABASE_URL`, `Ping` при старте.
   - [x] 5.2 Миграция: `goose` + `//go:embed`, схема как в Kotlin (`V1__init.sql`), применяется при старте.
   - [x] 5.3 `context.Context` первым параметром в `Receive`, `ListRockets`, `FindRocket`; обработчики передают
@@ -139,13 +140,19 @@ docker-compose.yml      Postgres для ручного запуска (тест�
     - [x] 5.4b `TestMain` + testcontainers (один контейнер на пакет, `TRUNCATE` перед тестом), тесты `FindRocket`.
     - [x] 5.4c `ListRockets`: динамический `WHERE`, позиционные параметры, сортировка из белого списка + тесты.
     - [x] 5.4d `main.go`: `store.New(pool)` вместо `noRockets`, проверка `curl`.
-  - [ ] 5.5 `store` для шага 6: `LockOrCreate`, `Update`, журнал событий (`InsertEventIfAbsent`, `EventsAfter`),
+  - [x] 5.5 `store` для шага 6: `LockOrCreate`, `Update`, журнал событий (`InsertEventIfAbsent`, `EventsAfter`),
     событие → JSON в `codec`; работа внутри транзакции через общий интерфейс `pool`/`pgx.Tx`.
+    - [x] 5.5a `codec.Encode`: событие → `messageType` + `json.RawMessage`, тест на круг `Parse(Encode(e)) == e`.
+    - [x] 5.5b `store.DBTX` (`Query`, `QueryRow`), `Store{db DBTX}`, `New(db DBTX)`; чистый рефакторинг.
+    - [x] 5.5c `LockOrCreate` (`ON CONFLICT DO NOTHING` + `FOR UPDATE`), `Update` (нулевые значения → `NULL`),
+      `Exec` в `DBTX`, helper `begin(t)` в тестах.
+    - [x] 5.5d `events.go`: `InsertEventIfAbsent`, `EventsAfter` (`pgx.CollectRows`, `codec.Parse` при чтении).
 - [ ] 6. **Сервис** — транзакция, `FOR UPDATE`, курсор и буфер.
 - [ ] 7. **Конкурентность** — тест с горутинами, `sync.WaitGroup`, `go test -race`.
 - [ ] 8. **Docker, compose, метрики** — сравнить нагрузку с версией на Kotlin. Заодно: `http.Server` с таймаутами
   вместо `http.ListenAndServe`, graceful shutdown по `Ctrl+C` / SIGTERM, порт из переменной окружения `PORT`,
-  проверка `gofmt` без изменения файлов в CI.
+  проверка `gofmt` без изменения файлов в CI; `golangci-lint` с `exhaustive` (полнота `switch` по «enum»:
+  `Status`, `SortField`) и `gochecksumtype` (полнота type switch по `domain.Event`, директива `//sumtype:decl`).
 - [ ] 9. **Инструменты Go** — после основного функционала, на коде проекта. *Стандартный тулчейн: тесты,
   покрытие, профилирование, сборка, зависимости.*
   - [ ] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `go test -bench . -benchmem` — `codec.Parse`,
@@ -359,7 +366,7 @@ PostgreSQL (шаг 5):
   в команде/сессии или в Run Configuration GoLand.
 
 Store на чтение (5.4):
-- `store.Store` — структура с неэкспортированным `pool`, создаётся `store.New(pool)` (не `NewStore`: имя пакета
+- `store.Store` — структура с неэкспортированным полем (до 5.5b `pool`, теперь `db DBTX`), создаётся `store.New(pool)` (не `NewStore`: имя пакета
   уже говорит). Singleton языком не гарантируется и не нужен: `Store` без состояния, единственным должен быть
   пул, и его создаёт только `main`. Глобальный singleton (`sync.Once`) — антипаттерн: скрытая зависимость,
   нет изоляции в тестах.
@@ -405,6 +412,67 @@ Store на чтение (5.4):
 - Имя файла с `TestMain` — любое (`main_test.go` — частое соглашение); неиспользуемая функция пакета — не ошибка
   компиляции (только переменные и импорты).
 
+Codec в обратную сторону (5.5a):
+- `codec.Encode(e) (string, json.RawMessage, error)` — в `codec`, а не в `store`: формат описан в одном месте.
+  Переиспользует проводные структуры (`&launchedWire{Type: &e.Type, ...}`) — теги не дублируются. `w any`, а не
+  `wire`: метод `toEvent()` здесь не нужен. Не валидирует (события уже прошли `Parse`).
+- `default` достижим только для `nil`: свой тип с `isEvent()` вне `domain` не объявить. Ошибка не заворачивает
+  `ErrInvalidMessage` — это ошибка программиста, не клиента.
+- `[]byte` присваивается в `json.RawMessage` без конверсии: базовые типы совпадают и `[]byte` — неименованный.
+- Тест: точная строка JSON (формат в базе живёт дольше кода) + круг `Parse(Encode(e)) == e`; `==` у интерфейсов
+  работает, потому что события — сравнимые структуры (срез внутри дал бы панику).
+- Полноту `switch` Go не проверяет; новое событие — искать `case domain.Launched` / Find Implementations, позже
+  линтер (шаг 8). Полиморфизм (метод в интерфейсе) дал бы проверку компилятором, но для `codec` не годится:
+  JSON-формат не должен жить в домене.
+
+Транзакции и `DBTX` (5.5b):
+- Как в продакшене передают транзакцию в репозиторий: (1) интерфейс `DBTX` + `New(tx)`/`WithTx(tx)` — как в `sqlc`,
+  самый частый; (2) транзакция в `context` (`avito-tech/go-transaction-manager`, `trManager.Do(ctx, fn)`) —
+  встречается, но зависимость скрыта; (3) `tx` явным параметром; (4) ORM: `db.Transaction(func(tx) error)`.
+  Общее ядро — замыкание «выполни `fn`; `nil` → `Commit`, ошибка/паника → `Rollback`». Выбрали (1).
+- `DBTX` = «DB **или** TX» (из `database/sql`: `*sql.DB` / `*sql.Tx`), конвенция `sqlc`. Объявлен у потребителя
+  (`store`), только нужные методы, сигнатуры скопированы из pgx один в один. Реализуют `*pgxpool.Pool`, `pgx.Tx`,
+  `*pgx.Conn` — без `implements`; список — Find Implementations.
+- Два вида `Store`: один на приложение поверх пула (чтение) и временный `store.New(tx)` на каждую транзакцию —
+  дёшево, у `Store` нет своего состояния.
+- `WithTx` не завели: при одном поле он равен `New(tx)`. Нужен, когда в `Store` есть ещё поля (логгер, метрики,
+  prepared statements) — копирует их и меняет только `db`. Мутировать поле нельзя: один `Store` у всех горутин.
+- В интерфейсе лежит указатель (`*pgxpool.Pool`), а не копия пула; положить `pgxpool.Pool` значением нельзя —
+  методы у `*Pool` (`method Query has pointer receiver`). Указатель на интерфейс (`*DBTX`) не нужен никогда:
+  указатель на конкретную структуру, интерфейс значением.
+- Пул — по указателю: внутри `sync.Mutex`, `sync.Once`, `atomic.*`, копия разошлась бы по состоянию
+  (`go vet`: `copylocks`). По значению — данные без идентичности (`Rocket`, `time.Time`).
+- Без явной транзакции каждый запрос через пул — неявная транзакция Postgres (автокоммит): сервер открывает её
+  при запросе и коммитит на `Sync`, `BEGIN` не отправляется. `Scan` — не отдельный запрос, а дочитывание ответа.
+  Соединение пул отдаёт в `poolRow.Scan` (`QueryRow`) и в `rows.Close()` (`Query`; `Next` = `false` закрывает
+  сам, `defer` — для раннего `return`). Для большого результата транзакция открыта, пока клиент читает строки.
+- `pgx.Tx`: `Begin` берёт соединение и шлёт `BEGIN`, держит его до `Commit`/`Rollback`. `defer tx.Rollback(ctx)`
+  сразу после `Begin` (после `Commit` — no-op с `ErrTxClosed`); забытая транзакция — `idle in transaction` с
+  блокировками.
+
+Store на запись (5.5c, 5.5d):
+- `LockOrCreate`: `INSERT ... ON CONFLICT (channel) DO NOTHING` (параллельная вставка новой ракеты ждёт на
+  уникальном индексе) + `SELECT ... FOR UPDATE` → `scanRocket`. Обычный `SELECT` блокировку не ждёт (MVCC),
+  поэтому `GET /rockets` запись не тормозит. Один запрос через `ON CONFLICT DO UPDATE ... RETURNING` не берём —
+  пишет новую версию строки на каждое сообщение.
+- `Update` пишет полное состояние; `RowsAffected() != 1` → ошибка (не `ErrRocketNotFound`: это баг, не клиент).
+  Обратная сторона «нулевых значений»: `nullText` (`Valid: s != ""`), `nullTime` (`Valid: !t.IsZero()`),
+  скорость — `pgtype.Int8{Valid: r.Status != StatusPending}` (0 — допустимая скорость). `pgtype.Int8` — это
+  `BIGINT` (8 байт), не Go-шный `int8`. Время пишем без `.UTC()`: `TIMESTAMPTZ` хранит момент, не пояс.
+- `Exec` → `pgconn.CommandTag`, `RowsAffected()`.
+- `InsertEventIfAbsent` → `(false, nil)` для дубликата (нормальный отрицательный ответ ≠ сбой). `json.RawMessage`
+  pgx кладёт в `JSONB` как есть, `CAST` не нужен. Внешний ключ: сначала строка ракеты.
+- `EventsAfter`: `pgx.CollectRows(rows, func(pgx.CollectableRow) (T, error))` — сам делает `Next`/`Close`/`Err`;
+  `T` выводится из функции. Пустой результат — `[]T{}`, не `nil`. JSONB сканируем в `[]byte`. Ошибка `codec.Parse`
+  = испорченный журнал: `%w` сохраняет `ErrInvalidMessage`, но для клиента это `500`.
+- `store` импортирует `codec` — стрелка вниз (`store → codec → domain`).
+- Тесты с транзакцией: `begin(t)` — `testPool.Begin` + `t.Cleanup(Rollback)`. В Cleanup — `context.Background()`:
+  `t.Context()` отменяется перед Cleanup. `_ = tx.Rollback(...)` — ошибку игнорируем явно. Порядок: `newStore(t)`,
+  потом `begin(t)`.
+- Незакоммиченное в транзакции теста не видно через `exec` (другое соединение, Read Committed): `UPDATE` найдёт
+  0 строк без ошибки. Данные для чтения без транзакции — прямым SQL через `exec`.
+- Тест полезно один раз увидеть упавшим (временно сломать код) — проверка, что он что-то ловит.
+
 `context.Context` (разобрали в 5.1):
 - Несёт по цепочке вызовов сигнал отмены (клиент ушёл, таймаут, остановка) и дедлайн; передаётся явно первым
   параметром `ctx` (скрытого `ThreadLocal` в Go нет), не хранится в полях структур, `nil` не передаём
@@ -438,15 +506,22 @@ Store на чтение (5.4):
 (`*store.Store` теперь полностью реализует `api.RocketReader`). 5.4d — `14a4238`: в `main.go`
 `api.NewHandler(logReceiver{}, store.New(pool))`, заглушка `noRockets` удалена; `GET /rockets` и
 `GET /rockets/{channel}` читают из базы. `POST /messages` по-прежнему идёт в `logReceiver`.
+5.5a — `0f3a800` (`codec.Encode`), 5.5b — `27a726d` (`DBTX`), 5.5c — `a9262f8` (`LockOrCreate`, `Update`),
+5.5d — сделан, тесты зелёные, **не закоммичен** (`events.go`, `events_test.go`). Перед коммитом: импорт `pgx`
+в `events.go` перенести в группу внешних модулей; убрать хвостовые пробелы в SQL.
+Шаг 5 закрыт: в `store` есть всё для сервиса.
 
 Мелочи отдельными коммитами:
 - в `docker-compose.yml` весь файл сдвинут на 2 пробела вправо и нет перевода строки в конце;
 - неиспользуемый `ctx` назван `ctx`, а не `_`: фейки в `handler_test.go` (`Receive`, `ListRockets`,
   `FindRocket`) и `logReceiver.Receive` в `main.go`;
-- хвостовые пробелы в многострочном `INSERT` в `internal/store/rockets_test.go` (`TestListRockets`).
+- хвостовые пробелы в SQL-литералах (`rockets_test.go`, `events.go`) — появляются при копировании из терминала;
+  найти: `grep -rn '[[:space:]]$' --include='*.go' .`;
+- SQL в `Update` одной строкой (~230 символов) — разбить на строки по смыслу.
 
-Следующий — **5.5: `store` на запись** (`LockOrCreate`, `Update`, журнал событий, событие → JSON в `codec`,
-общий интерфейс `pool`/`pgx.Tx`). Перед ним можно взять мини-шаг `domain.Channel` (см. «Открытые вопросы»).
+Следующий — **шаг 6: `service.Receive`**: `pool.Begin`, `store.New(tx)`, алгоритм курсора и буфера
+(`LockOrCreate` → дубликат по курсору → `InsertEventIfAbsent` → дыра → `ApplyMessage` + `EventsAfter` →
+`Update`), `Commit`; `logReceiver` в `main.go` заменить сервисом. Мини-шаг `domain.Channel` — по желанию.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
@@ -454,7 +529,6 @@ Store на чтение (5.4):
 - переименовать `rocketsResponse` → `rocketListResponse` (отличается от `rocketResponse` одной буквой).
 
 Отложено:
-- обратное преобразование событие → JSON (для хранения в БД) — в 5.5;
 - 4.4: ответы 404/405 от `ServeMux` сейчас `text/plain` — привести к Problem Details вместе с middleware на
   шаге 8. Catch-all `/` не годится (теряется `405`). План: в `Routes` обёртка — если `mux.Handler(r)` вернул
   пустой шаблон, `mux.ServeHTTP` получает `problemWriter` (встраивает `http.ResponseWriter`, перехватывает
