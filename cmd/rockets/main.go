@@ -9,19 +9,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/MaratMingazov/rockets-go/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/MaratMingazov/rockets-go/internal/api"
-	"github.com/MaratMingazov/rockets-go/internal/domain"
 	"github.com/MaratMingazov/rockets-go/internal/store"
 )
-
-type logReceiver struct{}
-
-func (logReceiver) Receive(ctx context.Context, msg domain.ReceivedMessage) error {
-	log.Printf("received %+v", msg)
-	return nil
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -53,8 +46,7 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
-	st := store.New(pool)
-	handler := api.NewHandler(logReceiver{}, st)
+	handler := api.NewHandler(service.New(pool), store.New(pool))
 
 	addr := ":8088"
 	log.Printf("rockets listening on %s", addr)

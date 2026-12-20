@@ -106,6 +106,7 @@ internal/api            HTTP-обработчики, конверт запрос
 internal/service        транзакции, алгоритм курсора и буфера
 internal/store          SQL (pgx)
 internal/store/migrations   SQL-миграции (`//go:embed` видит только папку пакета и ниже, поэтому не в корне)
+internal/pgtest         запуск Postgres (testcontainers) + миграции для тестов; импортируют только тесты
 docker-compose.yml      Postgres для ручного запуска (тесты поднимают свой контейнер через testcontainers)
 ```
 
@@ -147,7 +148,10 @@ docker-compose.yml      Postgres для ручного запуска (тест�
     - [x] 5.5c `LockOrCreate` (`ON CONFLICT DO NOTHING` + `FOR UPDATE`), `Update` (нулевые значения → `NULL`),
       `Exec` в `DBTX`, helper `begin(t)` в тестах.
     - [x] 5.5d `events.go`: `InsertEventIfAbsent`, `EventsAfter` (`pgx.CollectRows`, `codec.Parse` при чтении).
-- [ ] 6. **Сервис** — транзакция, `FOR UPDATE`, курсор и буфер.
+- [x] 6. **Сервис** — транзакция, `FOR UPDATE`, курсор и буфер.
+  - [x] 6.1 `internal/pgtest.Start(ctx) (pool, stop, err)` — запуск Postgres для тестов нескольких пакетов.
+  - [x] 6.2 `service.Service`, `Receive` (транзакция) + `receive` (алгоритм), тесты с эталоном.
+  - [x] 6.3 `main.go`: `api.NewHandler(service.New(pool), store.New(pool))`, `logReceiver` удалён, проверка `curl`.
 - [ ] 7. **Конкурентность** — тест с горутинами, `sync.WaitGroup`, `go test -race`.
 - [ ] 8. **Docker, compose, метрики** — сравнить нагрузку с версией на Kotlin. Заодно: `http.Server` с таймаутами
   вместо `http.ListenAndServe`, graceful shutdown по `Ctrl+C` / SIGTERM, порт из переменной окружения `PORT`,
@@ -473,6 +477,53 @@ Store на запись (5.5c, 5.5d):
   0 строк без ошибки. Данные для чтения без транзакции — прямым SQL через `exec`.
 - Тест полезно один раз увидеть упавшим (временно сломать код) — проверка, что он что-то ловит.
 
+Тестовая инфраструктура (6.1):
+- Код из `_test.go` другого пакета импортировать нельзя → общий запуск контейнера в обычном пакете
+  `internal/pgtest` (как `net/http/httptest`). `TestMain`, `-short` и helper'ы — в каждом тестовом пакете свои.
+- `pgtest.Start` возвращает `(pool, stop, err)`, а не пишет в чужую глобальную переменную; «ресурс + функция
+  освобождения + ошибка» — как `context.WithCancel`.
+- `pgtest → store` (для `Migrate`) без цикла, потому что тесты внешние (`package store_test`); внутренний тест
+  дал бы цикл `store → pgtest → store`.
+- testcontainers в бинарник не попадает: туда идут только пакеты, достижимые из `cmd/rockets`
+  (`go version -m ./rockets | grep testcontainers` — пусто). `go.mod` тестовые и обычные импорты не различает.
+- `go test ./...` тестирует пакеты параллельно → у `store` и `service` по своему контейнеру (случайные порты).
+
+Сервис (6.2, 6.3):
+- `service.Service{pool}`, `New(pool)`; `store` создаёт сам: `store.New(tx)`. Зависимость — конкретный
+  `*pgxpool.Pool`: тесты на настоящей базе, подменять нечего. Имя `service.Service` — по аналогии со
+  `store.Store`.
+- `Receive` — механика транзакции (таймаут, `Begin`, `defer Rollback`, `Commit`, одно оборачивание ошибки),
+  `receive(ctx, st, msg)` — только алгоритм; ранний выход = `return nil`, `Commit` в одном месте. Это паттерн
+  «замыкание в транзакции» без обобщения; helper `inTx` — когда появится вторая транзакционная операция.
+- Ранние выходы **коммитят**: в случае «дыры» сообщение только что легло в журнал. Для дубликатов `Commit`
+  просто снимает блокировку.
+- Таймаут транзакции (`@Transactional(timeout = 5)`) — `context.WithTimeout(ctx, 5*time.Second)` от
+  `r.Context()`: отмена по таймауту или уходу клиента; `ctx` затеняет параметр, чтобы ниже не взять контекст
+  без таймаута. `cancel()` закрывает `Done`, останавливает таймер, отцепляет от родителя (без него — утечка
+  таймеров под нагрузкой; `go vet`: `lostcancel`); родителя не трогает.
+- `defer tx.Rollback(ctx)` — страховка: после `Commit` pgx даже не идёт в базу (`ErrTxClosed`), реально
+  откатывает только при ошибке и панике. Без него забытый путь = соединение не вернулось в пул + `idle in
+  transaction` с `FOR UPDATE`. `defer` выполняются LIFO: `Rollback` раньше `cancel()`, контекст ещё жив; если
+  время вышло — pgx закрывает соединение, Postgres откатывает сам.
+- Ошибки: методы `store` уже несут контекст — в `receive` возвращаем как есть, в `Receive` заворачиваем один
+  раз (`receive <channel> #<n>: ...`). Каждый уровень добавляет только то, что знает он.
+- Применяем объект из запроса (`rocket, err = rocket.ApplyMessage(msg)`, `=` — переменные уже есть), буфер
+  из `EventsAfter` дочитываем до первой дыры (`break`), одна запись `Update` в конце.
+- Тесты без моков: логика наполовину в SQL (`ON CONFLICT`, `FOR UPDATE`, порядок, видимость в транзакции),
+  мок проверил бы только порядок вызовов. В продакшене встретишь и вариант с интерфейсом-репозиторием и
+  сгенерированными моками (`mockery`, `gomock`).
+- Эталон вместо ручных ожиданий: `appliedInOrder(n)` — первые `n` сообщений строго по порядку чистым доменом;
+  свойство «любой порядок, дубли, дыры → то же состояние, что идеальная доставка первых N». Сценарии — по ветке
+  алгоритма на каждый. Состояние читаем `LockOrCreate` в откатываемой транзакции (видит PENDING и курсор;
+  внутри helper'а — `defer tx.Rollback(t.Context())`, тест ещё жив).
+- `TestReceiveRollsBackOnError`: `message(1, nil)` → `Encode` падает после `LockOrCreate` → в `rockets` 0 строк:
+  откатился и `INSERT` ракеты.
+- Ловушка `:=` в цикле: `rocket, err := ...` создало бы новую `rocket` внутри цикла — `var err error` заранее
+  и `=`.
+- `main.go`: `api.NewHandler(service.New(pool), store.New(pool))` — проверка `*service.Service` на
+  `api.MessageReceiver` компилятором в этом вызове; один пул на запись и чтение. После перезапуска базы пул
+  открывает новые соединения сам, первый запрос может упасть на старом.
+
 `context.Context` (разобрали в 5.1):
 - Несёт по цепочке вызовов сигнал отмены (клиент ушёл, таймаут, остановка) и дедлайн; передаётся явно первым
   параметром `ctx` (скрытого `ThreadLocal` в Go нет), не хранится в полях структур, `nil` не передаём
@@ -504,24 +555,27 @@ Store на запись (5.5c, 5.5d):
 `goose_db_version` (версии `0` и `1`), схема сверена с Kotlin. 5.3 — `89a88e6`: `ctx` во всех методах
 зависимостей `Handler`. 5.4a — `bc14500`, 5.4b — `99e2c6b`: `store.Store.FindRocket` + тесты на testcontainers. 5.4c — `5c64d87`: `ListRockets`
 (`*store.Store` теперь полностью реализует `api.RocketReader`). 5.4d — `14a4238`: в `main.go`
-`api.NewHandler(logReceiver{}, store.New(pool))`, заглушка `noRockets` удалена; `GET /rockets` и
-`GET /rockets/{channel}` читают из базы. `POST /messages` по-прежнему идёт в `logReceiver`.
+`store.New(pool)` вместо заглушки `noRockets`; `GET /rockets` и `GET /rockets/{channel}` читают из базы.
 5.5a — `0f3a800` (`codec.Encode`), 5.5b — `27a726d` (`DBTX`), 5.5c — `a9262f8` (`LockOrCreate`, `Update`),
-5.5d — сделан, тесты зелёные, **не закоммичен** (`events.go`, `events_test.go`). Перед коммитом: импорт `pgx`
-в `events.go` перенести в группу внешних модулей; убрать хвостовые пробелы в SQL.
-Шаг 5 закрыт: в `store` есть всё для сервиса.
+5.5d — `13d2761` (журнал событий). Шаг 5 закрыт.
+6.1 — `6b26c29` (`internal/pgtest`), 6.2 — `2cff938` (`service.Receive` + тесты; в том же коммите чистка
+импортов и пробелов в SQL; в сообщении опечатка `Recieve`). 6.3 — сделан, тесты зелёные, сквозная проверка
+`curl` пройдена (1 → 3 → 2 → дубликат 2: скорость 2500, курсор 3), **не закоммичен**; перед коммитом —
+импорт `service` в `main.go` перенести в группу своих пакетов. Сценарий «база остановлена → `500`» ещё не
+прогнан вручную. Шаг 6 закрыт: `POST /messages` меняет ракеты, поведение как в Kotlin.
 
 Мелочи отдельными коммитами:
 - в `docker-compose.yml` весь файл сдвинут на 2 пробела вправо и нет перевода строки в конце;
 - неиспользуемый `ctx` назван `ctx`, а не `_`: фейки в `handler_test.go` (`Receive`, `ListRockets`,
-  `FindRocket`) и `logReceiver.Receive` в `main.go`;
-- хвостовые пробелы в SQL-литералах (`rockets_test.go`, `events.go`) — появляются при копировании из терминала;
-  найти: `grep -rn '[[:space:]]$' --include='*.go' .`;
-- SQL в `Update` одной строкой (~230 символов) — разбить на строки по смыслу.
+  `FindRocket`);
+- SQL в `Update` одной строкой (~230 символов) — разбить на строки по смыслу;
+- GoLand при автоимпорте кладёт свои пакеты в группу внешних — включить группировку *Current project packages*
+  (Code Style → Go → Imports) или проверять `goimports -local github.com/MaratMingazov/rockets-go -l .`.
+  Хвостовые пробелы (копирование из терминала) — `grep -rn '[[:space:]]$' --include='*.go' .`.
 
-Следующий — **шаг 6: `service.Receive`**: `pool.Begin`, `store.New(tx)`, алгоритм курсора и буфера
-(`LockOrCreate` → дубликат по курсору → `InsertEventIfAbsent` → дыра → `ApplyMessage` + `EventsAfter` →
-`Update`), `Commit`; `logReceiver` в `main.go` заменить сервисом. Мини-шаг `domain.Channel` — по желанию.
+Следующий — **шаг 7: конкурентность**: тест, где горутины параллельно шлют сообщения одной ракеты
+(`sync.WaitGroup`), результат совпадает с эталоном; доказать, что `FOR UPDATE` упорядочивает транзакции;
+`go test -race`. Мини-шаг `domain.Channel` — по желанию.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
