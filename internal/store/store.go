@@ -1,11 +1,21 @@
 package store
 
-import "github.com/jackc/pgx/v5/pgxpool"
+import (
+	"context"
 
-type Store struct {
-	pool *pgxpool.Pool
+	"github.com/jackc/pgx/v5"
+)
+
+// Database (pool) or Transaction
+type DBTX interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-func New(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+type Store struct {
+	db DBTX // either Pool or Transaction
+}
+
+func New(db DBTX) *Store {
+	return &Store{db: db}
 }

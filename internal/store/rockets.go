@@ -16,7 +16,7 @@ const rocketColumns = `channel, status, type, mission, speed, explosion_reason,
           launched_at, updated_at, last_applied_message_number`
 
 func (s *Store) FindRocket(ctx context.Context, channel string) (domain.Rocket, error) {
-	row := s.pool.QueryRow(ctx,
+	row := s.db.QueryRow(ctx,
 		`SELECT `+rocketColumns+` FROM rockets WHERE channel = $1 AND status <> $2`,
 		channel, domain.StatusPending)
 
@@ -87,7 +87,7 @@ func (s *Store) ListRockets(ctx context.Context, q domain.RocketQuery) ([]domain
 		` WHERE ` + strings.Join(conditions, " AND ") +
 		` ORDER BY ` + column + ` ` + direction + `, channel`
 
-	rows, err := s.pool.Query(ctx, sql, args...)
+	rows, err := s.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list rockets: %w", err)
 	}
