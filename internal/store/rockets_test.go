@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/MaratMingazov/rockets-go/internal/domain"
+	"github.com/MaratMingazov/rockets-go/internal/store"
 )
 
 const channel = "193270a9-c9cf-404a-8f83-838e71d9ae67"
@@ -144,4 +145,108 @@ func TestListRocketsRejectsUnknownSort(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLockOrCreate(t *testing.T) {
+	t.Run("creates a pending rocket", func(t *testing.T) {
+		newStore(t)
+		got, err := store.New(begin(t)).LockOrCreate(t.Context(), channel)
+		if err != nil {
+			t.Fatalf("LockOrCreate: %v", err)
+		}
+		if want := domain.NewPendingRocket(channel); got != want {
+			t.Errorf("LockOrCreate:\ngot  %+v\nwant %+v", got, want)
+		}
+	})
+
+	t.Run("returns the existing rocket", func(t *testing.T) {
+		st := newStore(t)
+		exec(t, `INSERT INTO rockets                                                                                 
+                          (channel, status, type, mission, speed, launched_at, updated_at, last_applied_message_number)        
+                          VALUES ($1, 'LAUNCHED', 'Falcon-9', 'ARTEMIS', 500,                                                  
+                                  '2022-02-02T18:39:05.86337Z', '2022-02-02T19:40:00Z', 3)`, channel)
+		want, err := st.FindRocket(t.Context(), channel)
+		if err != nil {
+			t.Fatalf("FindRocket: %v", err)
+		}
+
+		got, err := store.New(begin(t)).LockOrCreate(t.Context(), channel)
+		if err != nil {
+			t.Fatalf("LockOrCreate: %v", err)
+		}
+		if got != want {
+			t.Errorf("LockOrCreate:\ngot  %+v\nwant %+v", got, want)
+		}
+	})
+}
+
+func TestUpdate(t *testing.T) {
+	t.Run("writes the full state", func(t *testing.T) {
+		st := newStore(t)
+		tx := begin(t)
+		txStore := store.New(tx)
+		if _, err := txStore.LockOrCreate(t.Context(), channel); err != nil {
+			t.Fatalf("LockOrCreate: %v", err)
+		}
+
+		want := domain.Rocket{
+			Channel:                  channel,
+			Status:                   domain.StatusExploded,
+			Type:                     "Falcon-9",
+			Mission:                  "ARTEMIS",
+			Speed:                    0,
+			ExplosionReason:          "PRESSURE_VESSEL_FAILURE",
+			LaunchedAt:               time.Date(2022, 2, 2, 18, 39, 5, 863370000, time.UTC),
+			UpdatedAt:                time.Date(2022, 2, 2, 19, 40, 0, 0, time.UTC),
+			LastAppliedMessageNumber: 7,
+		}
+		if err := txStore.Update(t.Context(), want); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+
+		got, err := st.FindRocket(t.Context(), channel)
+		if err != nil {
+			t.Fatalf("FindRocket: %v", err)
+		}
+		if got != want {
+			t.Errorf("after Update:\ngot  %+v\nwant %+v", got, want)
+		}
+	})
+
+	t.Run("writes zero values of a pending rocket as NULL", func(t *testing.T) {
+		newStore(t)
+		tx := begin(t)
+		txStore := store.New(tx)
+		rocket, err := txStore.LockOrCreate(t.Context(), channel)
+		if err != nil {
+			t.Fatalf("LockOrCreate: %v", err)
+		}
+		rocket.UpdatedAt = time.Date(2022, 2, 2, 19, 40, 0, 0, time.UTC)
+		rocket.LastAppliedMessageNumber = 2
+		if err := txStore.Update(t.Context(), rocket); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+
+		var allNull bool
+		err = tx.QueryRow(t.Context(), `SELECT type IS NULL AND mission IS NULL AND speed IS NULL          
+                          AND explosion_reason IS NULL AND launched_at IS NULL                                       
+                          FROM rockets WHERE channel = $1`, channel).Scan(&allNull)
+		if err != nil {
+			t.Fatalf("select: %v", err)
+		}
+		if !allNull {
+			t.Error("zero values of a pending rocket were not written as NULL")
+		}
+	})
+
+	t.Run("fails for an unknown rocket", func(t *testing.T) {
+		newStore(t)
+		err := store.New(begin(t)).Update(t.Context(), domain.NewPendingRocket(channel))
+		if err == nil {
+			t.Fatal("Update error = nil, want an error")
+		}
+	})
 }

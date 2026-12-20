@@ -7,6 +7,7 @@ import (
 	"log"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
@@ -81,4 +82,16 @@ func exec(t *testing.T, sql string, args ...any) {
 	if _, err := testPool.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatalf("exec %q: %v", sql, err)
 	}
+}
+
+func begin(t *testing.T) pgx.Tx {
+	t.Helper()
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = tx.Rollback(context.Background())
+	})
+	return tx
 }

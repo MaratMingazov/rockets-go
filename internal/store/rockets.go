@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -133,4 +134,45 @@ func sortDirection(order domain.SortOrder) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown sort order %q", order)
 	}
+}
+
+func (s *Store) LockOrCreate(ctx context.Context, channel string) (domain.Rocket, error) {
+	_, err := s.db.Exec(ctx,
+		`INSERT INTO rockets (channel, status) VALUES ($1, $2) ON CONFLICT (channel) DO NOTHING`,
+		channel, domain.StatusPending)
+	if err != nil {
+		return domain.Rocket{}, fmt.Errorf("lock rocket %s: %w", channel, err)
+	}
+
+	row := s.db.QueryRow(ctx,
+		`SELECT `+rocketColumns+` FROM rockets WHERE channel = $1 FOR UPDATE`,
+		channel)
+	rocket, err := scanRocket(row)
+	if err != nil {
+		return domain.Rocket{}, fmt.Errorf("lock rocket %s: %w", channel, err)
+	}
+	return rocket, nil
+}
+
+func (s *Store) Update(ctx context.Context, r domain.Rocket) error {
+	tag, err := s.db.Exec(ctx, `UPDATE rockets SET status = $2, type = $3, mission = $4, speed = $5, explosion_reason = $6, launched_at = $7, updated_at = $8, last_applied_message_number = $9 WHERE channel = $1`,
+		r.Channel, r.Status, nullText(r.Type), nullText(r.Mission),
+		pgtype.Int8{Int64: r.Speed, Valid: r.Status != domain.StatusPending},
+		nullText(r.ExplosionReason), nullTime(r.LaunchedAt), nullTime(r.UpdatedAt),
+		r.LastAppliedMessageNumber)
+	if err != nil {
+		return fmt.Errorf("update rocket %s: %w", r.Channel, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("update rocket %s: rocket does not exist", r.Channel)
+	}
+	return nil
+}
+
+func nullText(s string) pgtype.Text {
+	return pgtype.Text{String: s, Valid: s != ""}
+}
+
+func nullTime(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
