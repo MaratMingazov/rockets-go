@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/MaratMingazov/rockets-go/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/MaratMingazov/rockets-go/internal/store"
 )
 
 func Start(ctx context.Context) (*pgxpool.Pool, func(), error) {

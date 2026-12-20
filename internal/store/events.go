@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/MaratMingazov/rockets-go/internal/codec"
 	"github.com/MaratMingazov/rockets-go/internal/domain"
-	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) InsertEventIfAbsent(ctx context.Context, msg domain.ReceivedMessage) (bool, error) {
@@ -15,10 +16,10 @@ func (s *Store) InsertEventIfAbsent(ctx context.Context, msg domain.ReceivedMess
 		return false, fmt.Errorf("insert event %s #%d: %w", msg.Channel, msg.MessageNumber, err)
 	}
 
-	tag, err := s.db.Exec(ctx, `                                                                                        
-                  INSERT INTO rocket_events (channel, message_number, message_type, message_time, payload)                    
-                  VALUES ($1, $2, $3, $4, $5)                                                                                 
-                  ON CONFLICT (channel, message_number) DO NOTHING`,
+	tag, err := s.db.Exec(ctx, `
+		INSERT INTO rocket_events (channel, message_number, message_type, message_time, payload)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (channel, message_number) DO NOTHING`,
 		msg.Channel, msg.MessageNumber, messageType, msg.MessageTime, payload)
 	if err != nil {
 		return false, fmt.Errorf("insert event %s #%d: %w", msg.Channel, msg.MessageNumber, err)
@@ -27,11 +28,11 @@ func (s *Store) InsertEventIfAbsent(ctx context.Context, msg domain.ReceivedMess
 }
 
 func (s *Store) EventsAfter(ctx context.Context, channel string, after int64) ([]domain.ReceivedMessage, error) {
-	rows, err := s.db.Query(ctx, `                                                                                 
-                  SELECT message_number, message_type, message_time, payload                                             
-                  FROM rocket_events                                                                                     
-                  WHERE channel = $1 AND message_number > $2                                                             
-                  ORDER BY message_number`,
+	rows, err := s.db.Query(ctx, `
+		SELECT message_number, message_type, message_time, payload
+		FROM rocket_events
+		WHERE channel = $1 AND message_number > $2
+		ORDER BY message_number`,
 		channel, after)
 	if err != nil {
 		return nil, fmt.Errorf("events after %s #%d: %w", channel, after, err)

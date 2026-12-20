@@ -72,12 +72,12 @@ func TestFindRocketNotFound(t *testing.T) {
 
 func TestListRockets(t *testing.T) {
 	st := newStore(t)
-	exec(t, `INSERT INTO rockets (channel, status, type, mission, speed, explosion_reason, launched_at) VALUES                                                
-                  ($1, 'LAUNCHED', 'Falcon-9', 'ARTEMIS', 500,  NULL,             '2022-02-02T10:00:00Z'),                                                          
-                  ($2, 'EXPLODED', 'Atlas',    'APOLLO',  1000, 'PRESSURE_VESSEL', '2022-02-02T11:00:00Z'),                                                         
-                  ($3, 'LAUNCHED', 'Delta',    'GEMINI',  300,  NULL,             '2022-02-02T09:00:00Z'),                                                          
-                  ($4, 'LAUNCHED', 'Soyuz',    'ZOND',    500,  NULL,             '2022-02-02T12:00:00Z'),                                                          
-                  ($5, 'PENDING',  NULL,       NULL,      NULL, NULL,             NULL)`,
+	exec(t, `INSERT INTO rockets (channel, status, type, mission, speed, explosion_reason, launched_at) VALUES
+		($1, 'LAUNCHED', 'Falcon-9', 'ARTEMIS', 500,  NULL,             '2022-02-02T10:00:00Z'),
+		($2, 'EXPLODED', 'Atlas',    'APOLLO',  1000, 'PRESSURE_VESSEL', '2022-02-02T11:00:00Z'),
+		($3, 'LAUNCHED', 'Delta',    'GEMINI',  300,  NULL,             '2022-02-02T09:00:00Z'),
+		($4, 'LAUNCHED', 'Soyuz',    'ZOND',    500,  NULL,             '2022-02-02T12:00:00Z'),
+		($5, 'PENDING',  NULL,       NULL,      NULL, NULL,             NULL)`,
 		rocketA, rocketB, rocketC, rocketD, pending)
 
 	tests := []struct {
@@ -161,10 +161,10 @@ func TestLockOrCreate(t *testing.T) {
 
 	t.Run("returns the existing rocket", func(t *testing.T) {
 		st := newStore(t)
-		exec(t, `INSERT INTO rockets                                                                                 
-                          (channel, status, type, mission, speed, launched_at, updated_at, last_applied_message_number)        
-                          VALUES ($1, 'LAUNCHED', 'Falcon-9', 'ARTEMIS', 500,                                                  
-                                  '2022-02-02T18:39:05.86337Z', '2022-02-02T19:40:00Z', 3)`, channel)
+		exec(t, `INSERT INTO rockets
+			(channel, status, type, mission, speed, launched_at, updated_at, last_applied_message_number)
+			VALUES ($1, 'LAUNCHED', 'Falcon-9', 'ARTEMIS', 500,
+			        '2022-02-02T18:39:05.86337Z', '2022-02-02T19:40:00Z', 3)`, channel)
 		want, err := st.FindRocket(t.Context(), channel)
 		if err != nil {
 			t.Fatalf("FindRocket: %v", err)
@@ -231,9 +231,9 @@ func TestUpdate(t *testing.T) {
 		}
 
 		var allNull bool
-		err = tx.QueryRow(t.Context(), `SELECT type IS NULL AND mission IS NULL AND speed IS NULL          
-                          AND explosion_reason IS NULL AND launched_at IS NULL                                       
-                          FROM rockets WHERE channel = $1`, channel).Scan(&allNull)
+		err = tx.QueryRow(t.Context(), `SELECT type IS NULL AND mission IS NULL AND speed IS NULL
+			AND explosion_reason IS NULL AND launched_at IS NULL
+			FROM rockets WHERE channel = $1`, channel).Scan(&allNull)
 		if err != nil {
 			t.Fatalf("select: %v", err)
 		}

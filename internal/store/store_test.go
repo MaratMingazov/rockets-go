@@ -6,10 +6,11 @@ import (
 	"log"
 	"testing"
 
-	"github.com/MaratMingazov/rockets-go/internal/pgtest"
-	"github.com/MaratMingazov/rockets-go/internal/store"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/MaratMingazov/rockets-go/internal/pgtest"
+	"github.com/MaratMingazov/rockets-go/internal/store"
 )
 
 var testPool *pgxpool.Pool
