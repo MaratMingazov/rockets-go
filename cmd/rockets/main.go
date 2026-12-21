@@ -13,6 +13,8 @@ import (
 
 	"github.com/MaratMingazov/rockets-go/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 
 	"github.com/MaratMingazov/rockets-go/internal/api"
 	"github.com/MaratMingazov/rockets-go/internal/store"
@@ -55,9 +57,15 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           api.NewHandler(service.New(pool), store.New(pool)).Routes(),
+		Handler:           api.NewHandler(service.New(pool), store.New(pool), registry).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

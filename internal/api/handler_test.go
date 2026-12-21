@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/MaratMingazov/rockets-go/internal/api"
 	"github.com/MaratMingazov/rockets-go/internal/domain"
 )
@@ -63,13 +65,17 @@ func (f *recordingReader) FindRocket(ctx context.Context, channel string) (domai
 // serve sends a request through the API routes, with receiver for POST /messages,
 // and returns the recorded response.
 func serve(receiver api.MessageReceiver, method, target, body string) *httptest.ResponseRecorder {
-	return serveHandler(api.NewHandler(receiver, &recordingReader{}), method, target, body)
+	return serveHandler(newHandler(receiver, &recordingReader{}), method, target, body)
 }
 
 // getRockets sends GET target through the API routes, with reader for the /rockets endpoints,
 // and returns the recorded response.
 func getRockets(reader api.RocketReader, target string) *httptest.ResponseRecorder {
-	return serveHandler(api.NewHandler(&recordingReceiver{}, reader), http.MethodGet, target, "")
+	return serveHandler(newHandler(&recordingReceiver{}, reader), http.MethodGet, target, "")
+}
+
+func newHandler(receiver api.MessageReceiver, reader api.RocketReader) *api.Handler {
+	return api.NewHandler(receiver, reader, prometheus.NewRegistry())
 }
 
 // serveHandler sends a request through the routes of h and returns the recorded response.
@@ -428,7 +434,14 @@ func TestPostMessageRecoversPanic(t *testing.T) {
 }
 
 func TestMetrics(t *testing.T) {
-	rec := serve(&recordingReceiver{}, http.MethodGet, "/metrics", "")
+	h := newHandler(&recordingReceiver{}, &recordingReader{})
+	serveHandler(h, http.MethodGet, "/health", "")
+	serveHandler(h, http.MethodGet, "/health", "")
+	serveHandler(h, http.MethodGet, "/rockets/193270a9-c9cf-404a-8f83-838e71d9ae67", "")
+	serveHandler(h, http.MethodGet, "/nope", "")
+	serveHandler(h, http.MethodPost, "/health", "")
+
+	rec := serveHandler(h, http.MethodGet, "/metrics", "")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -436,7 +449,39 @@ func TestMetrics(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
 		t.Errorf("Content-Type = %q, want text/plain", got)
 	}
-	if got := rec.Body.String(); !strings.Contains(got, "go_goroutines") {
-		t.Errorf("body does not contain go_goroutines:\n%s", got)
+	checkMetrics(t, rec.Body.String(),
+		`http_server_requests_seconds_count{method="GET",status="200",uri="/health"} 2`,
+		`http_server_requests_seconds_count{method="GET",status="404",uri="/rockets/{channel}"} 1`,
+		`http_server_requests_seconds_count{method="GET",status="404",uri="UNKNOWN"} 1`,
+		`http_server_requests_seconds_count{method="POST",status="405",uri="UNKNOWN"} 1`,
+		`http_server_requests_seconds_bucket{method="GET",status="200",uri="/health",le="+Inf"} 2`,
+	)
+}
+
+func TestMetricsSeePanicAs500(t *testing.T) {
+	h := newHandler(panickingReceiver{}, &recordingReader{})
+	serveHandler(h, http.MethodPost, "/messages", messageBody)
+
+	rec := serveHandler(h, http.MethodGet, "/metrics", "")
+
+	checkMetrics(t, rec.Body.String(),
+		`http_server_requests_seconds_count{method="POST",status="500",uri="/messages"} 1`,
+	)
+}
+
+func TestMetricsExcludeGoRuntime(t *testing.T) {
+	rec := serve(&recordingReceiver{}, http.MethodGet, "/metrics", "")
+
+	if body := rec.Body.String(); strings.Contains(body, "go_goroutines") {
+		t.Errorf("metrics contain go_goroutines, want only the registry passed to NewHandler:\n%s", body)
+	}
+}
+
+func checkMetrics(t *testing.T, body string, lines ...string) {
+	t.Helper()
+	for _, want := range lines {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("metrics do not contain line\n%s\ngot:\n%s", want, body)
+		}
 	}
 }

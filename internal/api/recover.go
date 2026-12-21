@@ -6,21 +6,6 @@ import (
 	"runtime/debug"
 )
 
-type trackingWriter struct {
-	http.ResponseWriter
-	wroteHeader bool
-}
-
-func (w *trackingWriter) WriteHeader(code int) {
-	w.wroteHeader = true
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *trackingWriter) Write(b []byte) (int, error) {
-	w.wroteHeader = true
-	return w.ResponseWriter.Write(b)
-}
-
 func recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tw := &trackingWriter{ResponseWriter: w}
@@ -33,7 +18,7 @@ func recoverPanics(next http.Handler) http.Handler {
 				panic(v)
 			}
 			log.Printf("panic on %s %s: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
-			if tw.wroteHeader {
+			if tw.status != 0 {
 				panic(http.ErrAbortHandler)
 			}
 			writeProblem(w, r, http.StatusInternalServerError, "Internal error")
