@@ -41,9 +41,9 @@ go mod tidy              # привести go.mod и go.sum в соответс
 go mod tidy -diff        # показать, что изменил бы tidy, не трогая файлы
 go list -m all           # все модули сборки
 
-make db-up               # docker compose up -d --wait postgres: только Postgres, ждёт healthy
+make db-up               # Postgres + Prometheus + Grafana без app (для make run), ждёт healthy
 make db-down             # docker compose down (данные в volume остаются)
-make up                  # docker compose up -d --build --wait: пересобрать образ, Postgres + app в контейнерах
+make up                  # docker compose up -d --build --wait: пересобрать образ, всё в контейнерах, включая app
 make down                # то же, что db-down: остановить всё
 docker compose down -v   # стереть базу полностью
 docker compose ps        # статус контейнеров (healthy?)
@@ -60,6 +60,15 @@ make -n <цель>           # показать команды цели, нич�
 docker compose exec postgres psql -U rockets -c '\dt'      # таблицы в базе из compose
 docker compose exec postgres psql -U rockets -c 'select version_id, is_applied from goose_db_version'
                          # применённые миграции (0 — служебная запись goose)
+
+curl -s localhost:8088/metrics | grep -E '^(http_server_requests_seconds_count|pgxpool_)'   # наши метрики
+open http://localhost:9090/targets   # Prometheus: одна цель host.docker.internal:8088 — UP при make run и make up
+open http://localhost:3000/d/rockets # Grafana: дашборд «Rockets (Go)», без логина
+
+task/darwin_arm64/rockets launch "http://localhost:8088/messages"            # нагрузка: 100 000 сообщений, 3 воркера
+task/darwin_arm64/rockets launch "http://localhost:8088/messages" -c 25 -m 20000   # 25 воркеров, 20 000 сообщений
+                         # зерно одно (--seed 444): перед прогоном стереть базу (docker compose down -v);
+                         # macOS убивает сразу — xattr -d com.apple.quarantine task/darwin_arm64/rockets
 ```
 
 Проверка сервера (`:8088`, перед этим `make db-up` и `make run`):
@@ -119,7 +128,11 @@ internal/service        транзакции, алгоритм курсора и
 internal/store          SQL (pgx)
 internal/store/migrations   SQL-миграции (`//go:embed` видит только папку пакета и ниже, поэтому не в корне)
 internal/pgtest         запуск Postgres (testcontainers) + миграции для тестов; импортируют только тесты
-docker-compose.yml      postgres + app для ручного запуска (тесты поднимают свой контейнер через testcontainers)
+internal/pgmetrics      метрики пула pgx для Prometheus (свой Collector); импортирует только main
+monitoring/             prometheus.yml, provisioning и дашборд Grafana (поднимаются в compose всегда)
+docs/                   скриншоты нагрузки для README (в .dockerignore)
+README.md               описание проекта на английском (8.7), по образцу Kotlin
+docker-compose.yml      postgres + app + prometheus + grafana для ручного запуска (тесты поднимают свой контейнер)
 Dockerfile              multi-stage: golang:1.27-alpine → distroless/static-debian12:nonroot
 .dockerignore           что не отправлять в контекст сборки (.git, task, .idea, *.md, бинарник)
 ```
@@ -196,15 +209,29 @@ respond_test.go              api:      writeJSON, writeProblem
     (`pool_max_conns=10` в `DATABASE_URL`), `make up`/`make down`, `db-up` поднимает только Postgres.
   - [ ] 8.3 middleware — паритет с `ApiExceptionHandler` в Kotlin.
     - [x] 8.3a recover от паники → `500` Problem Details (как `handleUnexpected`), `trackingWriter`.
-  - [ ] 8.4 метрики Prometheus — аналог Actuator + Micrometer.
+  - [x] 8.4 метрики Prometheus — аналог Actuator + Micrometer.
     - [x] 8.4a `GET /metrics` (`promhttp`), метрики рантайма Go и процесса.
     - [x] 8.4b гистограмма `http_server_requests_seconds{method, uri, status}` (как `http.server.requests`), свой
       реестр из `main`, `trackingWriter` со статусом.
     - [x] рефакторинг `internal/api`: файлы по роли, тесты рядом с эндпоинтами (карта — в «Структуре пакетов»).
-    - [ ] 8.4c метрики пула через свой `prometheus.Collector` поверх `pool.Stat()` (аналог `hikaricp_*`).
-  - [ ] 8.5 нагрузка тестовой программой из `task/` (по умолчанию и с 25 воркерами) против сервера с
-    `GOFLAGS=-race`; SQL-проверка «нет зависших сообщений» (курсор < максимального номера в журнале);
-    сравнение с разделом «Load test» в README Kotlin.
+    - [x] 8.4c метрики пула: `internal/pgmetrics`, свой `prometheus.Collector` поверх `pool.Stat()` (аналог
+      `hikaricp_*`).
+    - [x] 8.4d Prometheus + Grafana в compose обычными сервисами, без профиля; дашборд из Kotlin, пул — на
+      `pgxpool_*`, потоки Tomcat → `go_goroutines`.
+  - [ ] 8.5 нагрузка тестовой программой из `task/`, два вида прогонов (`-race` замедляет в 2–20 раз — цифры
+    скорости под ним бессмысленны):
+    - [x] 8.5a корректность: `GOFLAGS=-race make run`, 20 000 сообщений, 25 воркеров; `DATA RACE` в логе — 0;
+      SQL-проверки.
+    - [ ] 8.5b производительность как в Kotlin: `make up` (контейнер, пул 10), 100 000 сообщений, 3 и 25 воркеров;
+      время, p50/p99, пул, ошибки, горутины, память; SQL-проверки; таблица рядом с «Load test» из README Kotlin.
+      Сделано пока через `make run` (не сравнимо с Kotlin); в compose 25 воркеров падают с `EOF` — разобраться.
+    - SQL-проверки (после каждого прогона, ожидаем 0 / равенство): зависшие — ракеты, где
+      `last_applied_message_number` < `max(message_number)` в журнале; всё применено —
+      `sum(last_applied_message_number)` = `count(*)` в `rocket_events`; нет `LAUNCHED`-ракет медленнее
+      `launchSpeed` из `RocketLaunched`.
+  - [ ] 8.7 `README.md` на английском по образцу Kotlin: запуск, API, архитектура, обработка ошибок, тесты,
+    нагрузка со скриншотами из `docs/`, Go vs Kotlin, масштабирование, known issues, ограничения. Делается после 8.5b
+    (номер 8.7, хотя идёт раньше 8.6). Черновик готов, цифры нагрузки — с графиков `make run`.
   - [ ] 8.6 `golangci-lint` (`.golangci.yml`: `errcheck`, `gosec`, `exhaustive` — полнота `switch` по «enum»
     `Status`/`SortField`, `gochecksumtype` — полнота type switch по `domain.Event` с `//sumtype:decl`, `gci` —
     группы импортов, `revive`); `make lint`, `make test-race`; GitHub Actions: `gofmt` без изменения файлов,
@@ -386,6 +413,20 @@ Middleware (8.3):
 - Ограничения: `method` как есть (выдуманные методы — новые ряды); ответ, оборванный через `ErrAbortHandler`, в
   метрику не попадает.
 - `/metrics` на том же порту, что API (как в Kotlin); в продакшене часто — отдельный служебный порт.
+- Пул: `internal/pgmetrics.Collector` — свой `prometheus.Collector`: `Collect` на каждый запрос `/metrics` берёт
+  `pool.Stat()` и отдаёт `MustNewConstMetric` (не `Gauge.Set` из горутины — свежие значения, без горутины).
+  Метрики — таблица `{Desc, тип, func(*Stat) float64}`, префикс `pgxpool_`. Отдельный пакет: `store` про SQL.
+  Тест на настоящем пуле (`pgtest`), `testutil.CollectAndLint` — соглашения имён.
+- Чего нет по сравнению с Hikari: числа ждущих сейчас (косвенно — `rate(pgxpool_empty_acquires_total)`),
+  перцентилей времени `Acquire` (только среднее: `rate(..._acquire_duration_seconds_total) / rate(..._acquires_total)`)
+  и времени удержания соединения (можно через хуки пула — не делаем).
+- Prometheus + Grafana в compose без профиля (`make db-up` и `make up`), версии образов как в Kotlin, порты на
+  `127.0.0.1`, Grafana без логина. Истории графиков после `down` нет (без volume).
+- Prometheus — **одна** цель `host.docker.internal:8088` (+ `extra_hosts: host-gateway` для Linux): при `make run`
+  это процесс на хосте, при `make up` — опубликованный порт контейнера. Было две (`app:8088` + host): при
+  `make up` обе `UP` на одно приложение → каждая `sum(...)` на дашборде удваивалась (пул 20 при max 10).
+- В compose пул 10 (`pool_max_conns=10`), у `make run` — по умолчанию `max(4, NumCPU)` = 12; для сравнения
+  графиков — дописать в `Makefile`.
 
 ## Где остановились
 
@@ -414,9 +455,8 @@ Middleware (8.3):
 `make up`/`make down` и `make db-up` + `make run` проверены. Всё остановлено.
 
 Мелочи отдельными коммитами:
-- `Dockerfile`, `.dockerignore`: строки сдвинуты на 2 пробела; нет перевода строки в конце у `Dockerfile`,
-  `.dockerignore`, `docker-compose.yml`;
-- `main.go`: импорт `service` в группе внешних пакетов; пустая строка перед `}` в `run`;
+- `Dockerfile`, `.dockerignore`: строки сдвинуты на 2 пробела; нет перевода строки в конце у `Dockerfile`;
+- `main.go`: пустая строка перед `}` в `run`;
 - неиспользуемый `ctx` назван `ctx`, а не `_`: фейки в `handler_test.go` (`Receive`, `ListRockets`,
   `FindRocket`); там же doc-комментарии у фейков и helper'ов (правило «без комментариев»);
 - GoLand File Nesting: к правилу `.go` добавить суффикс `_internal_test.go`;
@@ -428,13 +468,37 @@ Middleware (8.3):
 8.3a — `e1e1424`: `recoverPanics` + тесты; вручную `panic("boom")` в `health` → `500` problem+json и стек в логе,
 без middleware — `Empty reply from server`. 8.3b (404/405) и 8.3c (лог запросов) выкинуты.
 
-8.4a — `6f31e85` (`/metrics`), 8.4b — `2933f0d` (гистограмма, свой реестр; тесты в `handler_test.go`).
-Ручная проверка 8.4b через `curl` (корзины гистограммы) ещё не сделана. Рефакторинг `internal/api` — перенос без
-изменений кода, 76 тестов до и после, ждёт коммита.
+8.4a — `6f31e85` (`/metrics`), 8.4b — `2933f0d` (гистограмма, свой реестр), рефакторинг `internal/api` —
+`c1c9139` (перенос без изменений кода, 76 тестов до и после), 8.4c — `ad1b0cb` (`pgmetrics`), 8.4d — `79cdf9c`
+(Prometheus + Grafana, дашборд). Проверено вручную: метрики в `/metrics`, Targets в Prometheus, графики в Grafana
+при `make run` и `make up`. Шаг 8.4 закрыт.
 
-Следующий — **8.4c метрики пула**, потом 8.4d (Prometheus + Grafana в compose, без профиля). Дальше 8.5 нагрузка (кандидат в
-настройки compose — `GOMEMLIMIT`: без него Go не знает лимит памяти контейнера), 8.6 линтер и CI. По желанию: 8.3d
-(`slog`), мини-шаг `domain.Channel`.
+8.5a — без кода: `-race`, 20 000 сообщений, 25 воркеров — `DATA RACE` 0, зависших 0, `applied = logged = 20000`,
+ракет медленнее стартовой скорости 0.
+
+8.5b — прогоны 100 000 сообщений через `make run` (пул 12), скриншоты в `docs/` (`Load*`, `PgPool*`, `Goroutines*`,
+`3Workers` / `25Workers`). С графиков: 3 воркера ~1 300 msg/s, p50/p95/p99 1.8/3.5/4.8 мс, пул 3 из 12, горутин 16;
+25 воркеров ~2 500 msg/s, 8.6/22.5/24.5 мс, пул 12 из 12 весь прогон, горутин ~60. Не прислано: `time` и
+SQL-проверки этих прогонов.
+- С Kotlin **не сравнимо**: при `make run` каждый из ~5 SQL на сообщение идёт через проброс порта в VM Docker
+  Desktop (p50 1.8 мс против 0.5 у Kotlin, у которого app в compose рядом с базой).
+- В compose (`make up`) 25 воркеров держали ~5 650 msg/s (как Kotlin 5 600), через ~40 с — `EOF` у программы.
+  Сервер жив (без рестартов и OOM), в логе пусто, все дошедшие запросы — `202`, `canceled_acquires` 0; горутины
+  61 → 12 в момент обрыва — соединения клиента пропали, до обработчиков запросы не доходят. Программа сдалась на
+  72 299 из 100 000 (15 ракет с дырами — недосланные сообщения, не баг). Гипотеза — проброс порта Docker Desktop.
+  Проверить: `netstat` по `:8088` во время прогона (переиспользует ли программа соединения — `ESTABLISHED` ~25
+  или тысячи `TIME_WAIT`), первые ошибки в выводе программы, повторяемость. У Kotlin на том же стенде ошибок не
+  было (Tomcat закрывает keep-alive через 100 запросов, Go — нет) — разница серверов тоже возможна.
+- Найден и исправлен баг дашборда: две цели Prometheus при `make up` удваивали `sum(...)` (см. «Метрики»). Цифры
+  прогона 1 в compose до исправления удвоены.
+
+8.7 — черновик `README.md` (не закоммичен): структура Kotlin, цифры нагрузки с графиков (приблизительные), в
+Known issues — `EOF` в compose, ссылка на Kotlin относительная (`../rockets`) — нужен URL репозитория. `docs` добавлен
+в `.dockerignore`. Не закоммичены также `monitoring/prometheus.yml` (одна цель) и `docs/`.
+
+Следующий — **разобраться с `EOF` в compose** и переснять 8.5b в compose (сравнимо с Kotlin), затем обновить
+таблицу в README. Кандидат в настройки compose — `GOMEMLIMIT`. Дальше 8.6 линтер и CI. По желанию: 8.3d (`slog`),
+мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
