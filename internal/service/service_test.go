@@ -65,20 +65,20 @@ func message(n int64, event domain.Event) domain.ReceivedMessage {
 	}
 }
 
-func appliedInOrder(t *testing.T, n int64) domain.Rocket {
+func appliedInOrder(t *testing.T, ch string, msgs []domain.ReceivedMessage) domain.Rocket {
 	t.Helper()
-	rocket := domain.NewPendingRocket(channel)
-	for _, m := range messages[:n] {
+	rocket := domain.NewPendingRocket(ch)
+	for _, m := range msgs {
 		var err error
 		rocket, err = rocket.ApplyMessage(m)
 		if err != nil {
-			t.Fatalf("ApplyMessage(#%d): %v", m.MessageNumber, err)
+			t.Fatalf("ApplyMessage(%s #%d): %v", ch, m.MessageNumber, err)
 		}
 	}
 	return rocket
 }
 
-func storedRocket(t *testing.T) domain.Rocket {
+func storedRocket(t *testing.T, ch string) domain.Rocket {
 	t.Helper()
 	tx, err := testPool.Begin(t.Context())
 	if err != nil {
@@ -86,7 +86,7 @@ func storedRocket(t *testing.T) domain.Rocket {
 	}
 	defer tx.Rollback(t.Context())
 
-	rocket, err := store.New(tx).LockOrCreate(t.Context(), channel)
+	rocket, err := store.New(tx).LockOrCreate(t.Context(), ch)
 	if err != nil {
 		t.Fatalf("LockOrCreate: %v", err)
 	}
@@ -117,8 +117,8 @@ func TestReceive(t *testing.T) {
 				}
 			}
 
-			got := storedRocket(t)
-			if want := appliedInOrder(t, tt.wantApplied); got != want {
+			got := storedRocket(t, channel)
+			if want := appliedInOrder(t, channel, messages[:tt.wantApplied]); got != want {
 				t.Errorf("after delivering %v:\ngot  %+v\nwant %+v", tt.deliver, got, want)
 			}
 		})
