@@ -105,7 +105,8 @@ curl -i -X POST localhost:8088/messages -d '{oops'
 | JDBC | `database/sql` (общий API) — у нас только мост для `goose`; основной код — родной API `pgx` |
 | JUnit + Testcontainers | `testing`, table-driven тесты, `testcontainers-go` |
 | MockMvc + `@TestConfiguration` с фейком | `httptest.NewRecorder` + `Routes().ServeHTTP(...)`, фейк — структура с нужным методом |
-| Micrometer / Actuator | `prometheus/client_golang`, `/health` вручную |
+| Micrometer / Actuator | `prometheus/client_golang`: свой реестр из `main`, `/metrics`, гистограмма — middleware; `/health` вручную |
+| `ResponseEntityExceptionHandler.handleUnexpected` | recover-middleware (`recoverPanics`) |
 
 Структура пакетов (предварительно):
 
@@ -121,6 +122,26 @@ internal/pgtest         запуск Postgres (testcontainers) + миграци�
 docker-compose.yml      postgres + app для ручного запуска (тесты поднимают свой контейнер через testcontainers)
 Dockerfile              multi-stage: golang:1.27-alpine → distroless/static-debian12:nonroot
 .dockerignore           что не отправлять в контекст сборки (.git, task, .idea, *.md, бинарник)
+```
+
+Файлы `internal/api` (вход для чтения — `Routes()` в `handler.go`):
+
+```
+handler.go     Handler, NewHandler, Routes (все маршруты и цепочка middleware), health
+messages.go    POST /messages: конверт запроса, разбор, MessageReceiver, обработчик
+rockets.go     GET /rockets, GET /rockets/{channel}: разбор, ответы, RocketReader, обработчики
+channel.go     parseChannel — общий для обоих эндпоинтов
+middleware.go  recoverPanics, measureRequests, метрика, trackingWriter
+respond.go     writeJSON, writeBody, problem, writeProblem
+
+handler_test.go              api_test: фейки, helper'ы, TestHealth*
+messages_test.go             api_test: HTTP-тесты POST /messages
+messages_internal_test.go    api:      parseMessageRequest
+rockets_test.go              api_test: HTTP-тесты /rockets*
+rockets_internal_test.go     api:      parseRocketQuery, преобразование ответов
+middleware_test.go           api_test: паника → 500, метрики
+middleware_internal_test.go  api:      recoverPanics напрямую
+respond_test.go              api:      writeJSON, writeProblem
 ```
 
 Схема пакетов, типов и вызовов (на момент 4.1c): https://miro.com/app/board/uXjVEChhAEw=/
@@ -175,9 +196,15 @@ Dockerfile              multi-stage: golang:1.27-alpine → distroless/static-de
     (`pool_max_conns=10` в `DATABASE_URL`), `make up`/`make down`, `db-up` поднимает только Postgres.
   - [ ] 8.3 middleware — паритет с `ApiExceptionHandler` в Kotlin.
     - [x] 8.3a recover от паники → `500` Problem Details (как `handleUnexpected`), `trackingWriter`.
-  - [ ] 8.4 метрики Prometheus (`/metrics`): гистограмма HTTP-запросов (аналог `http.server.requests` из Micrometer,
-    метка — шаблон `r.Pattern`, а не путь), `pool.Stat()` (занятые/свободные соединения, `EmptyAcquireCount`);
-    профиль `monitoring` в compose с Prometheus + Grafana, как `monitoring/` в Kotlin.
+  - [ ] 8.4 метрики Prometheus — аналог Actuator + Micrometer.
+    - [x] 8.4a `GET /metrics` (`promhttp`), метрики рантайма Go и процесса.
+    - [x] 8.4b гистограмма `http_server_requests_seconds{method, uri, status}` (как `http.server.requests`), свой
+      реестр из `main`, `trackingWriter` со статусом.
+    - [x] рефакторинг `internal/api`: файлы по роли, тесты рядом с эндпоинтами (карта — в «Структуре пакетов»).
+    - [ ] 8.4c метрики пула через свой `prometheus.Collector` поверх `pool.Stat()` (аналог `hikaricp_*`).
+    - [ ] 8.4d Prometheus + Grafana в compose обычными сервисами, **без профиля** — поднимаются всегда (`make up` и
+      `make db-up`); конфиги и дашборд из Kotlin. В `prometheus.yml` две цели: `app:8088` (app в compose) и
+      `host.docker.internal:8088` (`make run`) — незапущенная числится `down`.
   - [ ] 8.5 нагрузка тестовой программой из `task/` (по умолчанию и с 25 воркерами) против сервера с
     `GOFLAGS=-race`; SQL-проверка «нет зависших сообщений» (курсор < максимального номера в журнале);
     сравнение с разделом «Load test» в README Kotlin.
@@ -229,8 +256,11 @@ Dockerfile              multi-stage: golang:1.27-alpine → distroless/static-de
   `internal/`. Импорты идут вниз: `api` не знает про `store`, `domain` ни от кого не зависит.
 - Файлы внутри пакета — по задаче/ресурсу (`messages.go`, `rockets.go`), а не по виду сущности; «на будущее» не
   заводим.
-- Тесты: внешний пакет (`api_test`), table-driven с `t.Run`; внутренний — только для неэкспортированного. Ошибки
+- Тесты: внешний пакет (`api_test`), table-driven с `t.Run`; внутренний — только для неэкспортированного. Если у
+  файла есть оба вида — внутренние в `X_internal_test.go` (соглашение stdlib, например `net/http`). Ошибки
   `encoding/json` проверяем по своему префиксу, формат ответа — тестом на точную строку JSON.
+- Интерфейс заводим, когда у него уже есть второй пользователь (фейк, вторая реализация) или он разворачивает
+  зависимость между пакетами; иначе — конкретный тип (`service.New(*pgxpool.Pool)`, `*prometheus.Registry`).
 - Импорты — три группы: stdlib, внешние модули, свои пакеты.
 - Ошибки наверх — `%w`; `%v` — когда сознательно прячем внутреннюю ошибку. Каждый уровень добавляет только свой
   контекст.
@@ -342,8 +372,23 @@ Middleware (8.3):
   `"Internal error"`, текст паники и стек только в лог; ответ начат (`trackingWriter`) → лог +
   `panic(http.ErrAbortHandler)`, чтобы оборвать соединение без второго лога; сам `http.ErrAbortHandler`
   пробрасываем.
-- Recover — внутри логирования/метрик, чтобы они видели `500`.
-- Лог каждого запроса не делаем — в Kotlin его не было; аналог `http.server.requests` — метрики на 8.4.
+- Цепочка: `measureRequests(recoverPanics(mux))` — метрики снаружи и видят `500` от recover (закреплено тестом).
+- Лог каждого запроса не делаем — в Kotlin его не было; его роль играют метрики.
+
+Метрики (8.4):
+- Свой `prometheus.NewRegistry()`, создаётся в `main` (там же коллекторы Go и процесса), передаётся в
+  `NewHandler`; `/metrics` — `promhttp.HandlerFor(registry, ...)`. Глобальный реестр не берём: регистрация в
+  `NewHandler` при каждом вызове в тестах паниковала бы (`duplicate metrics collector registration`), и счётчики
+  были бы общими. `promhttp.Handler()` отдаёт **глобальный** реестр — легко забыть при переходе (тест
+  `TestMetricsExcludeGoRuntime`).
+- `http_server_requests_seconds{method, uri, status}` — имя и метки как в Micrometer (подойдёт Kotlin-дашборд).
+  `uri` — шаблон `r.Pattern` без метода (читаем после `next.ServeHTTP`), пустой → `UNKNOWN`; путь не берём —
+  взрыв кардинальности. Корзины 0.5 мс … 10 с (`DefBuckets` начинаются с 5 мс, p50 Kotlin — 0.5 мс).
+- `trackingWriter` общий для обоих middleware: `status` — первый `WriteHeader` (повторный `net/http`
+  игнорирует), `Write` без `WriteHeader` → `200`; `0` = ответ не начат, в метрике считается `200`.
+- Ограничения: `method` как есть (выдуманные методы — новые ряды); ответ, оборванный через `ErrAbortHandler`, в
+  метрику не попадает.
+- `/metrics` на том же порту, что API (как в Kotlin); в продакшене часто — отдельный служебный порт.
 
 ## Где остановились
 
@@ -376,7 +421,8 @@ Middleware (8.3):
   `.dockerignore`, `docker-compose.yml`;
 - `main.go`: импорт `service` в группе внешних пакетов; пустая строка перед `}` в `run`;
 - неиспользуемый `ctx` назван `ctx`, а не `_`: фейки в `handler_test.go` (`Receive`, `ListRockets`,
-  `FindRocket`);
+  `FindRocket`); там же doc-комментарии у фейков и helper'ов (правило «без комментариев»);
+- GoLand File Nesting: к правилу `.go` добавить суффикс `_internal_test.go`;
 - SQL в `Update` одной строкой (~230 символов) — разбить на строки по смыслу;
 - GoLand при автоимпорте кладёт свои пакеты в группу внешних — включить группировку *Current project packages*
   (Code Style → Go → Imports) или проверять `goimports -local github.com/MaratMingazov/rockets-go -l .`.
@@ -385,8 +431,13 @@ Middleware (8.3):
 8.3a — `e1e1424`: `recoverPanics` + тесты; вручную `panic("boom")` в `health` → `500` problem+json и стек в логе,
 без middleware — `Empty reply from server`. 8.3b (404/405) и 8.3c (лог запросов) выкинуты.
 
-Следующий — **8.4 метрики Prometheus** (обёртка над `ResponseWriter` со статусом, гистограмма по `r.Pattern`,
-метрики пула). Дальше 8.5 нагрузка, 8.6 линтер и CI. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
+8.4a — `6f31e85` (`/metrics`), 8.4b — `2933f0d` (гистограмма, свой реестр; тесты в `handler_test.go`).
+Ручная проверка 8.4b через `curl` (корзины гистограммы) ещё не сделана. Рефакторинг `internal/api` — перенос без
+изменений кода, 76 тестов до и после, ждёт коммита.
+
+Следующий — **8.4c метрики пула**, потом 8.4d (Prometheus + Grafana в compose, без профиля). Дальше 8.5 нагрузка (кандидат в
+настройки compose — `GOMEMLIMIT`: без него Go не знает лимит памяти контейнера), 8.6 линтер и CI. По желанию: 8.3d
+(`slog`), мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`

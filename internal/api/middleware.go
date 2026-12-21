@@ -1,13 +1,36 @@
 package api
 
 import (
+	"log"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+func recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tw := &trackingWriter{ResponseWriter: w}
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			log.Printf("panic on %s %s: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
+			if tw.status != 0 {
+				panic(http.ErrAbortHandler)
+			}
+			writeProblem(w, r, http.StatusInternalServerError, "Internal error")
+		}()
+		next.ServeHTTP(tw, r)
+	})
+}
 
 func newRequestDuration(reg prometheus.Registerer) *prometheus.HistogramVec {
 	d := prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -41,4 +64,23 @@ func uriLabel(pattern string) string {
 		return path
 	}
 	return pattern
+}
+
+type trackingWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *trackingWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *trackingWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
 }
