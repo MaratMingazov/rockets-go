@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: rockets
+    static_configs:
+      - targets: ["app:8088", "host.docker.internal:8088"]

@@ -23,7 +23,7 @@ clean:
 	rm -f rockets
 
 db-up:
-	docker compose up -d --wait postgres
+	docker compose up -d --wait postgres prometheus grafana
 
 db-down:
 	docker compose down
