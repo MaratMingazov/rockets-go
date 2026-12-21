@@ -39,11 +39,20 @@ go mod tidy              # привести go.mod и go.sum в соответс
 go mod tidy -diff        # показать, что изменил бы tidy, не трогая файлы
 go list -m all           # все модули сборки
 
-make db-up               # docker compose up -d --wait: Postgres из docker-compose.yml, ждёт healthy
+make db-up               # docker compose up -d --wait postgres: только Postgres, ждёт healthy
 make db-down             # docker compose down (данные в volume остаются)
+make up                  # docker compose up -d --build --wait: пересобрать образ, Postgres + app в контейнерах
+make down                # то же, что db-down: остановить всё
 docker compose down -v   # стереть базу полностью
-docker compose ps        # статус контейнера (healthy?)
+docker compose ps        # статус контейнеров (healthy?)
+docker compose logs -f app   # логи приложения в контейнере
+docker compose stop app  # SIGTERM приложению → graceful shutdown, Exited (0) за ~0.2 с
+docker images | grep rockets # размер образов (Go 21.5 MB, Kotlin 575 MB)
 make run                 # go run с DATABASE_URL из Makefile (можно переопределить переменной окружения)
+GOFLAGS=-race make run   # сервер с детектором гонок (для нагрузки тестовой программой)
+PORT=9095 make run       # другой порт (по умолчанию 8088)
+go build -o rockets ./cmd/rockets && ./rockets   # бинарник; в другом терминале:
+kill -TERM $(pgrep -x rockets)   # или -HUP / Ctrl+C (INT): "shutting down" → "stopped", exit 0
 make -n <цель>           # показать команды цели, ничего не запуская
 
 docker compose exec postgres psql -U rockets -c '\dt'      # таблицы в базе из compose
@@ -107,7 +116,9 @@ internal/service        транзакции, алгоритм курсора и
 internal/store          SQL (pgx)
 internal/store/migrations   SQL-миграции (`//go:embed` видит только папку пакета и ниже, поэтому не в корне)
 internal/pgtest         запуск Postgres (testcontainers) + миграции для тестов; импортируют только тесты
-docker-compose.yml      Postgres для ручного запуска (тесты поднимают свой контейнер через testcontainers)
+docker-compose.yml      postgres + app для ручного запуска (тесты поднимают свой контейнер через testcontainers)
+Dockerfile              multi-stage: golang:1.27-alpine → distroless/static-debian12:nonroot
+.dockerignore           что не отправлять в контекст сборки (.git, task, .idea, *.md, бинарник)
 ```
 
 Схема пакетов, типов и вызовов (на момент 4.1c): https://miro.com/app/board/uXjVEChhAEw=/
@@ -156,12 +167,23 @@ docker-compose.yml      Postgres для ручного запуска (тест�
   - [x] 7.1 `concurrency_test.go`: генератор полёта, дубли + перемешивание с зерном, пул из 8 воркеров на канале,
     сравнение с эталоном и журналом; одна ракета (200 сообщений) и две ракеты (по 100).
   - [x] 7.2 `-race -count=5` — зелёный, гонок нет; без `FOR UPDATE` — красный во всех прогонах.
-- [ ] 8. **Docker, compose, метрики** — сравнить нагрузку с версией на Kotlin. Заодно: `http.Server` с таймаутами
-  вместо `http.ListenAndServe`, graceful shutdown по `Ctrl+C` / SIGTERM, порт из переменной окружения `PORT`,
-  проверка `gofmt` без изменения файлов в CI; `golangci-lint` с `exhaustive` (полнота `switch` по «enum»:
-  `Status`, `SortField`) и `gochecksumtype` (полнота type switch по `domain.Event`, директива `//sumtype:decl`);
-  `pool_max_conns` в `DATABASE_URL` (явный размер пула), `pool.Stat()` в метрики; цель `test-race` в `Makefile`;
-  прогон тестовой программы из `task/` против сервера с `GOFLAGS=-race` + SQL-проверка «нет зависших сообщений».
+- [ ] 8. **Docker, compose, метрики** — сравнить нагрузку с версией на Kotlin.
+  - [x] 8.1 `http.Server` с таймаутами вместо `http.ListenAndServe`, graceful shutdown по SIGINT/SIGTERM/SIGHUP,
+    порт из `PORT` (по умолчанию 8088).
+  - [x] 8.2 `Dockerfile` (multi-stage, distroless), `.dockerignore`, сервис `app` в compose
+    (`pool_max_conns=10` в `DATABASE_URL`), `make up`/`make down`, `db-up` поднимает только Postgres.
+  - [ ] 8.3 middleware: логирование запросов (`log/slog`: метод, путь, статус, длительность), recover от паники;
+    404/405 от `ServeMux` → Problem Details (отложенное 4.4, план в «Отложено»).
+  - [ ] 8.4 метрики Prometheus (`/metrics`): гистограмма HTTP-запросов, `pool.Stat()` (занятые/свободные
+    соединения, `EmptyAcquireCount`); профиль `monitoring` в compose с Prometheus + Grafana, как `monitoring/`
+    в Kotlin.
+  - [ ] 8.5 нагрузка тестовой программой из `task/` (по умолчанию и с 25 воркерами) против сервера с
+    `GOFLAGS=-race`; SQL-проверка «нет зависших сообщений» (курсор < максимального номера в журнале);
+    сравнение с разделом «Load test» в README Kotlin.
+  - [ ] 8.6 `golangci-lint` (`.golangci.yml`: `errcheck`, `gosec`, `exhaustive` — полнота `switch` по «enum»
+    `Status`/`SortField`, `gochecksumtype` — полнота type switch по `domain.Event` с `//sumtype:decl`, `gci` —
+    группы импортов, `revive`); `make lint`, `make test-race`; GitHub Actions: `gofmt` без изменения файлов,
+    vet, lint, тесты.
 - [ ] 9. **Инструменты Go** — после основного функционала, на коде проекта. *Стандартный тулчейн: тесты,
   покрытие, профилирование, сборка, зависимости.*
   - [ ] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `go test -bench . -benchmem` — `codec.Parse`,
@@ -598,6 +620,57 @@ Store на запись (5.5c, 5.5d):
 - Ошибка `# .../internal/api_test` — это внешний тестовый пакет (`package api_test` в `*_test.go`), а не файл.
   Формат места ошибки у всех инструментов Go — `путь:строка:колонка`.
 
+## Сервер и остановка (8.1)
+
+- `http.ListenAndServe(addr, h)` — сокращение для `(&http.Server{Addr: addr, Handler: h}).ListenAndServe()`
+  с нулевыми таймаутами (ждать вечно) и без способа остановить. Поэтому сервер — явная структура.
+- Таймауты `http.Server` и от чего защищают:
+  - `ReadHeaderTimeout` 5 с — медленные заголовки (Slowloris: тысячи соединений шлют по байту и держат горутины);
+  - `ReadTimeout` 10 с — чтение всего запроса вместе с телом (медленное тело);
+  - `WriteTimeout` 10 с — от конца чтения заголовков до конца записи ответа; должен быть больше времени
+    обработчика (у нас транзакция до 5 с). Обработчик он **не останавливает** — только закрывает соединение,
+    клиент получает обрыв; остановить работу может только `ctx` с таймаутом внутри (наш `txTimeout`);
+  - `IdleTimeout` 60 с — сколько держать keep-alive соединение между запросами.
+- `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)` — контекст, который отменяется
+  при первом сигнале. Внутри `signalCtx` встраивает `Context` и держит канал `ch` (буфер 1, `signal.Notify`
+  не блокируется). `stop()` = `cancel` + `signal.Stop`: после него второй `Ctrl+C` снова убивает процесс сразу
+  (поведение по умолчанию). SIGINT — `Ctrl+C`, SIGTERM — `docker stop`/Kubernetes, SIGHUP — закрыли вкладку
+  терминала. JVM ловит их сама (shutdown hooks, Spring `server.shutdown=graceful`), в Go — явно.
+- Сервер в горутине: `ListenAndServe` блокирует. `serveErr := make(chan error, 1)` — буфер 1, чтобы горутина
+  могла записать ошибку и завершиться, даже если её уже никто не читает. `select` ждёт первое: `serveErr`
+  (порт занят — выходим с ошибкой) или `ctx.Done()` (сигнал). После `Shutdown` `ListenAndServe` возвращает
+  `http.ErrServerClosed` — это нормальный исход; у нас его никто не читает (лежит в буфере), поэтому проверка
+  `errors.Is(err, http.ErrServerClosed)` не нужна.
+- `Shutdown(ctx)`: закрывает listener (новые соединения отклоняются), закрывает idle-соединения и ждёт, пока
+  активные запросы допишут ответ. Контекст ограничивает только ожидание — истёк → `Shutdown` возвращает
+  ошибку, а обработчики продолжают работать, пока процесс не выйдет. Контекст для него — новый
+  (`context.Background()` + таймаут), не отменённый сигнальный.
+- Цепочка таймаутов: `txTimeout` 5 с < `shutdownTimeout` 7 с < `docker stop` 10 с (потом SIGKILL) — транзакция
+  успевает закончиться до конца ожидания, а ожидание — до убийства контейнера.
+- После `Shutdown` закрывается пул (`defer pool.Close()`) — порядок важен: сначала запросы, потом база.
+
+## Docker (8.2)
+
+- Multi-stage: стадия `build` (`golang:1.27-alpine`, весь тулчейн) → финальный образ
+  `gcr.io/distroless/static-debian12:nonroot`: только бинарник, CA-сертификаты, tzdata, пользователь 65532;
+  нет shell, пакетного менеджера, `curl` (`docker compose exec app id` не работает — нечем). Меньше размер и
+  поверхность атаки. Образ 21.5 MB против 575 MB у Kotlin (JRE + Spring).
+- `CGO_ENABLED=0` — статический бинарник без libc, иначе в `static`-образе не запустится. `-trimpath` — без
+  локальных путей в бинарнике (воспроизводимость), `-ldflags="-s -w"` — без символов и DWARF.
+- Порядок слоёв: сначала `go.mod`/`go.sum` + `go mod download` — слой с зависимостями кэшируется, пока они не
+  менялись; потом `COPY . .`. `RUN --mount=type=cache` (BuildKit) — кэш модулей и сборки между сборками, в
+  образ не попадает.
+- `.dockerignore` — контекст сборки 252 KB вместо всего каталога (`.git`, `task/` с бинарниками).
+- `ENTRYPOINT ["/rockets"]` в exec-форме: бинарник — PID 1 и сам получает SIGTERM. Shell-форма
+  (`ENTRYPOINT /rockets`) запустила бы `sh -c`, который сигнал не передаёт (и в distroless его нет). PID 1 в
+  Linux игнорирует сигналы без обработчика — у нас обработчик есть (`NotifyContext`).
+- В compose сервисы видят друг друга по имени: из контейнера `app` база — `postgres:5432`, `localhost` — сам
+  контейнер. Порты опубликованы на `127.0.0.1` — не видны в локальной сети.
+- `depends_on: condition: service_healthy` — app стартует после healthcheck Postgres. У app healthcheck нет
+  (в distroless нечем делать запрос; вариант — подкоманда бинарника `rockets health`); `--wait` для сервиса
+  без healthcheck ждёт только «running».
+- Makefile: рецепты отступаются **табами** (пробелы → `missing separator`).
+
 ## Где остановились
 
 5.1 — `08defc7`, 5.2 — `ede3dc6`: при старте `store.Migrate` создаёт `rockets`, `rocket_events`,
@@ -618,8 +691,16 @@ Store на запись (5.5c, 5.5d):
 Не сделано: helper `storedRocket` → `readRocket` с проверкой `EXISTS` (сейчас при отсутствии ракеты молча
 создаёт PENDING в откатываемой транзакции и сравнение может совпасть).
 
+8.1 — `3ec1989`: SIGTERM/SIGHUP/INT дают «listening → shutting down → stopped», exit 0; `PORT=9095` работает;
+занятый порт → `serve: listen tcp :9095: bind: address already in use`. Не прогнан сценарий «Shutdown ждёт
+запрос в полёте» (заблокировать строку в `psql` через `BEGIN; SELECT ... FOR UPDATE`, послать POST, SIGTERM).
+8.2 — `8805035`: образ 21.5 MB, `/health` из контейнера 200, `docker compose stop app` за ~0.2 с, Exited (0);
+`make up`/`make down` и `make db-up` + `make run` проверены. Всё остановлено.
+
 Мелочи отдельными коммитами:
-- в `docker-compose.yml` весь файл сдвинут на 2 пробела вправо и нет перевода строки в конце;
+- `Dockerfile`, `.dockerignore`: строки сдвинуты на 2 пробела; нет перевода строки в конце у `Dockerfile`,
+  `.dockerignore`, `docker-compose.yml`;
+- `main.go`: импорт `service` в группе внешних пакетов; пустая строка перед `}` в `run`;
 - неиспользуемый `ctx` назван `ctx`, а не `_`: фейки в `handler_test.go` (`Receive`, `ListRockets`,
   `FindRocket`);
 - SQL в `Update` одной строкой (~230 символов) — разбить на строки по смыслу;
@@ -627,9 +708,9 @@ Store на запись (5.5c, 5.5d):
   (Code Style → Go → Imports) или проверять `goimports -local github.com/MaratMingazov/rockets-go -l .`.
   Хвостовые пробелы (копирование из терминала) — `grep -rn '[[:space:]]$' --include='*.go' .`.
 
-Следующий — **шаг 8**: Docker-образ и compose, `http.Server` с таймаутами и graceful shutdown, `PORT` и
-`pool_max_conns` из окружения, метрики, `golangci-lint`, нагрузка тестовой программой из `task/` и сравнение
-с Kotlin. Мини-шаг `domain.Channel` — по желанию.
+Следующий — **8.3 middleware**: логирование запросов через `log/slog`, recover от паники, 404/405 от `ServeMux`
+в Problem Details (план в «Отложено», 4.4). Дальше 8.4 метрики, 8.5 нагрузка, 8.6 линтер и CI.
+Мини-шаг `domain.Channel` — по желанию.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
@@ -637,12 +718,13 @@ Store на запись (5.5c, 5.5d):
 - переименовать `rocketsResponse` → `rocketListResponse` (отличается от `rocketResponse` одной буквой).
 
 Отложено:
-- 4.4: ответы 404/405 от `ServeMux` сейчас `text/plain` — привести к Problem Details вместе с middleware на
-  шаге 8. Catch-all `/` не годится (теряется `405`). План: в `Routes` обёртка — если `mux.Handler(r)` вернул
+- 4.4: ответы 404/405 от `ServeMux` сейчас `text/plain` — привести к Problem Details вместе с middleware в
+  8.3. Catch-all `/` не годится (теряется `405`). План: в `Routes` обёртка — если `mux.Handler(r)` вернул
   пустой шаблон, `mux.ServeHTTP` получает `problemWriter` (встраивает `http.ResponseWriter`, перехватывает
   `WriteHeader`, выбрасывает текстовое тело, `Allow` сохраняется). Обслуживать всегда через `mux.ServeHTTP`,
   иначе не заполнится `r.PathValue`;
-- блокировка миграций от параллельного старта нескольких экземпляров (опция goose с session locker) — на шаге 8;
+- блокировка миграций от параллельного старта нескольких экземпляров (опция goose с session locker) — когда
+  появится больше одного экземпляра `app` (например, `docker compose up --scale app=2` в 8.5);
 - `413` вместо `400` для слишком большого тела — упражнение на `errors.As(err, &maxErr)`, по желанию.
 
 ## Открытые вопросы

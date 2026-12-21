@@ -18,7 +18,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /messages", h.postMessage)
 	mux.HandleFunc("GET /rockets", h.listRockets)
 	mux.HandleFunc("GET /rockets/{channel}", h.getRocket)
-	return mux
+	return recoverPanics(mux)
 }
 
 func health(w http.ResponseWriter, r *http.Request) {

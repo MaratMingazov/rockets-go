@@ -27,6 +27,12 @@ func (r *recordingReceiver) Receive(ctx context.Context, msg domain.ReceivedMess
 	return r.err
 }
 
+type panickingReceiver struct{}
+
+func (panickingReceiver) Receive(ctx context.Context, msg domain.ReceivedMessage) error {
+	panic("boom")
+}
+
 // recordingReader remembers every call and serves rockets from its rockets field.
 // If err is set, every method returns it.
 type recordingReader struct {
@@ -409,5 +415,14 @@ func TestGetRocketPathMustBeOneSegment(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+func TestPostMessageRecoversPanic(t *testing.T) {
+	rec := serve(panickingReceiver{}, http.MethodPost, "/messages", messageBody)
+
+	p := checkProblem(t, rec, http.StatusInternalServerError)
+	if p.Detail != "Internal error" {
+		t.Errorf("detail = %q, want %q", p.Detail, "Internal error")
 	}
 }
