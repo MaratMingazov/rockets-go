@@ -2,7 +2,7 @@
 
 export DATABASE_URL ?= postgres://rockets@localhost:5432/rockets
 
-.PHONY: fmt vet test build run clean db-up db-down
+.PHONY: fmt vet test build run clean db-up db-down up down
 
 fmt:
 	go fmt ./...
@@ -23,7 +23,13 @@ clean:
 	rm -f rockets
 
 db-up:
-	docker compose up -d --wait
+	docker compose up -d --wait postgres
 
 db-down:
+	docker compose down
+
+up:
+	docker compose up -d --build --wait
+
+down:
 	docker compose down
