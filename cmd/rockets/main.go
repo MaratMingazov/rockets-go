@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/MaratMingazov/rockets-go/internal/service"
@@ -16,6 +18,8 @@ import (
 	"github.com/MaratMingazov/rockets-go/internal/store"
 )
 
+const shutdownTimeout = 7 * time.Second
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -23,11 +27,16 @@ func main() {
 }
 
 func run() error {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		return errors.New("DATABASE_URL is not set")
+	}
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8088"
 	}
 
 	pool, err := pgxpool.New(ctx, dbURL)
@@ -46,9 +55,35 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
-	handler := api.NewHandler(service.New(pool), store.New(pool))
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           api.NewHandler(service.New(pool), store.New(pool)).Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
-	addr := ":8088"
-	log.Printf("rockets listening on %s", addr)
-	return http.ListenAndServe(addr, handler.Routes())
+	serveErr := make(chan error, 1)
+	go func() {
+		log.Printf("rockets listening on %s", srv.Addr)
+		serveErr <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serveErr:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+	stop()
+	log.Print("shutting down")
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancelShutdown()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	log.Print("stopped")
+	return nil
+
 }
