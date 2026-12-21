@@ -207,7 +207,8 @@ respond_test.go              api:      writeJSON, writeProblem
     порт из `PORT` (по умолчанию 8088).
   - [x] 8.2 `Dockerfile` (multi-stage, distroless), `.dockerignore`, сервис `app` в compose
     (`pool_max_conns=10` в `DATABASE_URL`), `make up`/`make down`, `db-up` поднимает только Postgres.
-  - [ ] 8.3 middleware — паритет с `ApiExceptionHandler` в Kotlin.
+  - [x] 8.3 middleware — паритет с `ApiExceptionHandler` в Kotlin (404/405 в Problem Details и лог запросов выкинуты,
+    `log` → `slog` — по желанию).
     - [x] 8.3a recover от паники → `500` Problem Details (как `handleUnexpected`), `trackingWriter`.
   - [x] 8.4 метрики Prometheus — аналог Actuator + Micrometer.
     - [x] 8.4a `GET /metrics` (`promhttp`), метрики рантайма Go и процесса.
@@ -218,20 +219,20 @@ respond_test.go              api:      writeJSON, writeProblem
       `hikaricp_*`).
     - [x] 8.4d Prometheus + Grafana в compose обычными сервисами, без профиля; дашборд из Kotlin, пул — на
       `pgxpool_*`, потоки Tomcat → `go_goroutines`.
-  - [ ] 8.5 нагрузка тестовой программой из `task/`, два вида прогонов (`-race` замедляет в 2–20 раз — цифры
+  - [x] 8.5 нагрузка тестовой программой из `task/`, два вида прогонов (`-race` замедляет в 2–20 раз — цифры
     скорости под ним бессмысленны):
     - [x] 8.5a корректность: `GOFLAGS=-race make run`, 20 000 сообщений, 25 воркеров; `DATA RACE` в логе — 0;
       SQL-проверки.
-    - [ ] 8.5b производительность как в Kotlin: `make up` (контейнер, пул 10), 100 000 сообщений, 3 и 25 воркеров;
-      время, p50/p99, пул, ошибки, горутины, память; SQL-проверки; таблица рядом с «Load test» из README Kotlin.
-      Сделано пока через `make run` (не сравнимо с Kotlin); в compose 25 воркеров падают с `EOF` — разобраться.
+    - [x] 8.5b производительность: 100 000 сообщений, 3 и 25 воркеров, скриншоты в `docs/`, таблица в README.
+      Сделано через `make run` (пул 12, не сравнимо с Kotlin — база за пробросом порта); прогон в compose при 25
+      воркерах падает с `EOF` — в README «Known issues», разбор и пересъёмка в compose — в «Отложено».
     - SQL-проверки (после каждого прогона, ожидаем 0 / равенство): зависшие — ракеты, где
       `last_applied_message_number` < `max(message_number)` в журнале; всё применено —
       `sum(last_applied_message_number)` = `count(*)` в `rocket_events`; нет `LAUNCHED`-ракет медленнее
       `launchSpeed` из `RocketLaunched`.
-  - [ ] 8.7 `README.md` на английском по образцу Kotlin: запуск, API, архитектура, обработка ошибок, тесты,
-    нагрузка со скриншотами из `docs/`, Go vs Kotlin, масштабирование, known issues, ограничения. Делается после 8.5b
-    (номер 8.7, хотя идёт раньше 8.6). Черновик готов, цифры нагрузки — с графиков `make run`.
+  - [x] 8.7 `README.md` на английском по образцу Kotlin: запуск, API, архитектура, обработка ошибок, тесты,
+    нагрузка со скриншотами из `docs/`, Go vs Kotlin, масштабирование, known issues, ограничения (номер 8.7, хотя
+    сделан раньше 8.6). Цифры нагрузки — с графиков `make run`.
   - [ ] 8.6 `golangci-lint` (`.golangci.yml`: `errcheck`, `gosec`, `exhaustive` — полнота `switch` по «enum»
     `Status`/`SortField`, `gochecksumtype` — полнота type switch по `domain.Event` с `//sumtype:decl`, `gci` —
     группы импортов, `revive`); `make lint`, `make test-race`; GitHub Actions: `gofmt` без изменения файлов,
@@ -427,6 +428,10 @@ Middleware (8.3):
   `make up` обе `UP` на одно приложение → каждая `sum(...)` на дашборде удваивалась (пул 20 при max 10).
 - В compose пул 10 (`pool_max_conns=10`), у `make run` — по умолчанию `max(4, NumCPU)` = 12; для сравнения
   графиков — дописать в `Makefile`.
+- `go_goroutines` = ~10 фоновых (`main` в `select`, цикл `Accept`, сигналы, health check пула, keep-alive
+  соединение Prometheus, служебные) + **2 на соединение клиента**: `conn.serve` (в ней же обработчик и SQL) и
+  фоновое чтение сокета (отменяет `r.Context()`, если клиент ушёл). Замер: 3 воркера — 16, 25 — ~60. Точный
+  состав — дамп `net/http/pprof` (9.5). В Kotlin вместо этого пул потоков Tomcat.
 
 ## Где остановились
 
@@ -492,13 +497,12 @@ SQL-проверки этих прогонов.
 - Найден и исправлен баг дашборда: две цели Prometheus при `make up` удваивали `sum(...)` (см. «Метрики»). Цифры
   прогона 1 в compose до исправления удвоены.
 
-8.7 — черновик `README.md` (не закоммичен): структура Kotlin, цифры нагрузки с графиков (приблизительные), в
-Known issues — `EOF` в compose, ссылка на Kotlin относительная (`../rockets`) — нужен URL репозитория. `docs` добавлен
-в `.dockerignore`. Не закоммичены также `monitoring/prometheus.yml` (одна цель) и `docs/`.
+8.7 — `d291bff`: `README.md`, скриншоты и `docs/Architecture.jpg`, `monitoring/prometheus.yml` с одной целью.
+Цифры нагрузки в README приблизительные (с графиков), в Known issues — `EOF` в compose; ссылка на Kotlin
+относительная (`../rockets`) — заменить на URL репозитория, если он публичный. Не закоммичен `.dockerignore`
+(`docs` + перевод строки в конце).
 
-Следующий — **разобраться с `EOF` в compose** и переснять 8.5b в compose (сравнимо с Kotlin), затем обновить
-таблицу в README. Кандидат в настройки compose — `GOMEMLIMIT`. Дальше 8.6 линтер и CI. По желанию: 8.3d (`slog`),
-мини-шаг `domain.Channel`.
+Шаг 8 закрыт, кроме **8.6 — линтер и CI** (следующий). По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
@@ -508,7 +512,11 @@ Known issues — `EOF` в compose, ссылка на Kotlin относитель
 Отложено:
 - блокировка миграций от параллельного старта нескольких экземпляров (опция goose с session locker) — когда
   появится больше одного экземпляра `app` (например, `docker compose up --scale app=2` в 8.5);
-- `413` вместо `400` для слишком большого тела — упражнение на `errors.As(err, &maxErr)`, по желанию.
+- `413` вместо `400` для слишком большого тела — упражнение на `errors.As(err, &maxErr)`, по желанию;
+- `EOF` у тестовой программы при 25 воркерах и app в compose (подробности — в 8.5b выше): `netstat` по `:8088`
+  во время прогона, первые ошибки программы, повторяемость, сравнение с keep-alive Tomcat; потом переснять 8.5b
+  в compose (`make up`, пул 10, сравнимо с Kotlin), заменить таблицу и скриншоты в README, убрать Known issue;
+  с прогоном — `time` и SQL-проверки, кандидат в настройки — `GOMEMLIMIT`.
 
 ## Открытые вопросы
 
