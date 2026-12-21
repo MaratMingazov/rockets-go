@@ -426,3 +426,17 @@ func TestPostMessageRecoversPanic(t *testing.T) {
 		t.Errorf("detail = %q, want %q", p.Detail, "Internal error")
 	}
 }
+
+func TestMetrics(t *testing.T) {
+	rec := serve(&recordingReceiver{}, http.MethodGet, "/metrics", "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+		t.Errorf("Content-Type = %q, want text/plain", got)
+	}
+	if got := rec.Body.String(); !strings.Contains(got, "go_goroutines") {
+		t.Errorf("body does not contain go_goroutines:\n%s", got)
+	}
+}
