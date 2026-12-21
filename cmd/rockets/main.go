@@ -11,12 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MaratMingazov/rockets-go/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 
 	"github.com/MaratMingazov/rockets-go/internal/api"
+	"github.com/MaratMingazov/rockets-go/internal/pgmetrics"
+	"github.com/MaratMingazov/rockets-go/internal/service"
 	"github.com/MaratMingazov/rockets-go/internal/store"
 )
 
@@ -61,6 +62,7 @@ func run() error {
 	registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		pgmetrics.NewCollector(pool),
 	)
 
 	srv := &http.Server{

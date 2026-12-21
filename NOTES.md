@@ -202,9 +202,6 @@ respond_test.go              api:      writeJSON, writeProblem
       реестр из `main`, `trackingWriter` со статусом.
     - [x] рефакторинг `internal/api`: файлы по роли, тесты рядом с эндпоинтами (карта — в «Структуре пакетов»).
     - [ ] 8.4c метрики пула через свой `prometheus.Collector` поверх `pool.Stat()` (аналог `hikaricp_*`).
-    - [ ] 8.4d Prometheus + Grafana в compose обычными сервисами, **без профиля** — поднимаются всегда (`make up` и
-      `make db-up`); конфиги и дашборд из Kotlin. В `prometheus.yml` две цели: `app:8088` (app в compose) и
-      `host.docker.internal:8088` (`make run`) — незапущенная числится `down`.
   - [ ] 8.5 нагрузка тестовой программой из `task/` (по умолчанию и с 25 воркерами) против сервера с
     `GOFLAGS=-race`; SQL-проверка «нет зависших сообщений» (курсор < максимального номера в журнале);
     сравнение с разделом «Load test» в README Kotlin.
