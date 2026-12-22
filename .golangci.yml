@@ -6,3 +6,13 @@ linters:
       exclude-functions:
         - (github.com/jackc/pgx/v5.Tx).Rollback
         - (*database/sql.DB).Close
+
+formatters:
+  enable:
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/MaratMingazov/rockets-go)

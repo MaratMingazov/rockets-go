@@ -58,6 +58,10 @@ go build -o rockets ./cmd/rockets && ./rockets   # бинарник; в друг
   brew install golangci-lint                                                                                                     
   golangci-lint version                                                                                                          
   golangci-lint run ./...  
+  
+  make lint                    # покажет файлы с неправильным порядком                                                           
+  golangci-lint fmt --diff     # что изменится, файлы не трогает                                                                 
+  golangci-lint fmt            # исправит    
 
 docker compose exec postgres psql -U rockets -c '\dt'      # таблицы в базе из compose
 docker compose exec postgres psql -U rockets -c 'select version_id, is_applied from goose_db_version'
