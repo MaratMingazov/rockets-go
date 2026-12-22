@@ -74,6 +74,10 @@ func run() error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	if addr := os.Getenv("PPROF_ADDR"); addr != "" {
+		go servePprof(addr)
+	}
+
 	serveErr := make(chan error, 1)
 	go func() {
 		log.Printf("rockets listening on %s", srv.Addr)
