@@ -11,6 +11,9 @@
 # Binary built by `go build -o rockets ./cmd/rockets` (the leading slash keeps cmd/rockets/ tracked)
 /rockets
 
+# Static site built by `make wasm`
+/dist/
+
 # Test binary, built with `go test -c`
 *.test
 
