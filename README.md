@@ -2,6 +2,9 @@
 
 ![UI](docs/UI.png)
 
+**[Live demo](https://maratmingazov.github.io/rockets-go/)** — the same Go handlers compiled to WebAssembly: they run in your browser,
+with in-memory storage instead of PostgreSQL.
+
 A Go service that consumes rocket state-change messages — which arrive **out of order** and **at least once** — and
 exposes the current state of every rocket through a REST API.
 

@@ -83,6 +83,9 @@ go test -run '^$' -bench . ./internal/codec     # бенчмарки без об
 go test -run '^$' -fuzz FuzzParse -fuzztime 20s ./internal/codec   # фаззинг; входы — в кэше Go (go clean -fuzzcache)
 go test -coverprofile=/tmp/cover.out ./... && go tool cover -html=/tmp/cover.out   # непокрытые строки — красные
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...   # известные уязвимости в зависимостях и stdlib
+make wasm                # статический сайт в dist/ (в .gitignore): index.html, rockets.wasm, wasm_exec.js
+python3 -m http.server 8089 -d dist   # открыть dist локально: с file:// браузер не даёт загрузить wasm
+GOOS=js GOARCH=wasm golangci-lint run ./cmd/wasm   # make lint этот файл не видит (build-тег)
 make build               # бинарник с версией из git; в логе при старте "rockets 9755d82 listening on :8088"
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/rockets-linux ./cmd/rockets
                          # кросс-компиляция для Linux на Mac; проверить формат — file /tmp/rockets-linux
@@ -152,12 +155,14 @@ curl -i -X POST localhost:8088/messages -d '{oops'
 
 ```
 cmd/rockets/main.go     сборка зависимостей и запуск
+cmd/wasm/main.go        то же для браузера: api.Handler + memory.Store, функция rocketsRequest для JS
 internal/domain         Rocket, Event, ApplyMessage — чистый Go, без БД и HTTP
 internal/codec          разбор и валидация сообщений (messageType + message → domain.Event)
 internal/api            HTTP-обработчики, конверт запроса, Problem Details
 internal/service        транзакции, алгоритм курсора и буфера
 internal/store          SQL (pgx)
 internal/store/migrations   SQL-миграции (`//go:embed` видит только папку пакета и ниже, поэтому не в корне)
+internal/memory         хранилище в памяти для wasm: реализует интерфейсы api вместо service + store
 internal/web            страница с ракетами (index.html без сборки и зависимостей)
 internal/pgtest         запуск Postgres (testcontainers) + миграции для тестов; импортируют только тесты
 internal/pgmetrics      метрики пула pgx для Prometheus (свой Collector); импортирует только main
@@ -292,18 +297,19 @@ respond_test.go              api:      writeJSON, writeProblem
   Задел раньше: `go test -race` — шаг 7; `net/http/pprof` и кросс-компиляция для Docker — шаг 8 (отмечать там,
   что это часть шага 9).
 
-- [ ] 10. **Страница с ракетами** — визуализация сервиса, потом бесплатная публичная версия без сервера. HTML и JS
+- [x] 10. **Страница с ракетами** — визуализация сервиса, потом бесплатная публичная версия без сервера. HTML и JS
   пишет ассистент, Go — я.
   - [x] 10.1 Страница внутри сервиса: `internal/web/index.html`, `//go:embed`, маршрут `GET /{$}`, тест.
     Кнопки шлют `POST /messages`, состояние — `GET /rockets` раз в секунду. *`embed`, шаблон `{$}`.*
   - [x] 10.2 Вид страницы: стиль KotlinView, плитка на ракету, иконка ракеты в шапке и на вкладке, ссылка на GitHub.
-  - [ ] 10.3 WebAssembly: тот же `api.Handler` в браузере, вместо Postgres — память.
+  - [x] 10.3 WebAssembly: тот же `api.Handler` в браузере, вместо Postgres — память.
     *`GOOS=js GOARCH=wasm`, `syscall/js`, build-теги.*
-    - [ ] 10.3a `internal/memory`: `Store` с `Receive`, `ListRockets`, `FindRocket` (порядок, буфер, дубликаты) + тесты
+    - [x] 10.3a `internal/memory`: `Store` с `Receive`, `ListRockets`, `FindRocket` (порядок, буфер, дубликаты) + тесты
       без Docker.
-    - [ ] 10.3b `cmd/wasm`: функция для JS, которая передаёт запрос в `Routes()` и возвращает ответ; `make wasm`.
-    - [ ] 10.3c страница: `backend` вызывает эту функцию вместо `fetch`; ракеты переживают перезагрузку (JS, ассистент).
-  - [ ] 10.4 Публикация на GitHub Pages через GitHub Actions.
+    - [x] 10.3b `cmd/wasm`: функция для JS, которая передаёт запрос в `Routes()` и возвращает ответ; `make wasm`.
+    - [x] 10.3c страница: `backend` вызывает эту функцию вместо `fetch`; ракеты переживают перезагрузку (JS, ассистент).
+  - [x] 10.4 Публикация на GitHub Pages через GitHub Actions (`.github/workflows/pages.yml`):
+    https://maratmingazov.github.io/rockets-go/
 
 ## Формат работы
 
@@ -358,6 +364,11 @@ respond_test.go              api:      writeJSON, writeProblem
   Галочку «придержать сообщение» (показывала порядок) пока убрали.
 - WebAssembly (10.3): в браузер собираем `api.Handler` целиком, а не отдельный код поверх `domain` + `codec`: конверт,
   валидация и формат ответов те же, новая только память. Цена — размер: 12.8 МБ (3.2 МБ в gzip) против 4.8 МБ (1.3 МБ).
+- `memory.Store`: `sync.Mutex` вместо `FOR UPDATE`; любое новое сообщение кладём в `pending` и применяем подряд до
+  первой дыры. Фильтры и сортировку `ListRockets` не учитывает — странице не нужны.
+- `index.html` один на обе версии: `data-backend="http"`, `make wasm` меняет на `wasm` через `sed`. Память Go живёт до
+  перезагрузки, поэтому принятые сообщения лежат в `localStorage` и отправляются в Go заново.
+- `pages.yml` не ждёт `ci.yml`: сайт обновится и при упавших тестах. Для демо приемлемо.
 - GitHub Pages только раздаёт файлы: без сервера и Postgres, ракеты живут в браузере посетителя.
 
 Линтер (8.6):
@@ -418,7 +429,7 @@ API:
   нет; курсор наружу не отдаём; `explosionReason` — `null` у невзорвавшейся.
 - `GET /rockets/{channel}`: `r.PathValue`, не-UUID → `400`, ответ без обёртки.
 - Тесты обработчиков — фейки-структуры (`recordingReceiver`, `recordingReader`); неиспользуемая зависимость —
-  пустой фейк, не `nil`. In-memory хранилища нет.
+  пустой фейк, не `nil`; `internal/memory` — только для wasm, не для них.
 - Принятые расхождения с Kotlin: тело до 1 МиБ, превышение — `400`, не `413`; `Content-Type` запроса не проверяем
   (Spring — `415`); хвост после JSON-тела игнорируется; время без хвостовых нулей (`...05.86337Z`); тексты
   ошибок в своём стиле; `404`/`405` от `ServeMux` — `text/plain` (статусы и `Allow` верные). Если понадобится
@@ -624,8 +635,9 @@ SQL-проверки этих прогонов.
 
 10.1, 10.2 — `2c6b1ab`: страница на `GET /`, CI зелёный.
 
-**Шаги 1–9 закрыты, 10.1 и 10.2 тоже.** Следующий — **10.3a, `internal/memory`**. По желанию: 8.3d (`slog`), мини-шаг
-`domain.Channel`.
+10.3a — `262296d`, 10.3b — `c3de98f`, 10.3c — `a3e67bc`, 10.4 — `9e7e42b`: сайт опубликован, запуск Pages 56 с.
+
+**Шаги 1–10 закрыты.** По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`, остальное — ниже.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
