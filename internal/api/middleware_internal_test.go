@@ -51,7 +51,7 @@ func TestRecoverPanicsAfterResponseStarted(t *testing.T) {
 		{
 			name: "after Write",
 			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte(`{"rockets":[`))
+				_, _ = w.Write([]byte(`{"rockets":[`))
 				panic("boom")
 			},
 		},

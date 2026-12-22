@@ -54,8 +54,10 @@ make run                 # go run с DATABASE_URL из Makefile (можно пе
 GOFLAGS=-race make run   # сервер с детектором гонок (для нагрузки тестовой программой)
 PORT=9095 make run       # другой порт (по умолчанию 8088)
 go build -o rockets ./cmd/rockets && ./rockets   # бинарник; в другом терминале:
-kill -TERM $(pgrep -x rockets)   # или -HUP / Ctrl+C (INT): "shutting down" → "stopped", exit 0
-make -n <цель>           # показать команды цели, ничего не запуская
+
+  brew install golangci-lint                                                                                                     
+  golangci-lint version                                                                                                          
+  golangci-lint run ./...  
 
 docker compose exec postgres psql -U rockets -c '\dt'      # таблицы в базе из compose
 docker compose exec postgres psql -U rockets -c 'select version_id, is_applied from goose_db_version'

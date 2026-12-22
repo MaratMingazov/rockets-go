@@ -2,13 +2,16 @@
 
 export DATABASE_URL ?= postgres://rockets@localhost:5432/rockets
 
-.PHONY: fmt vet test build run clean db-up db-down up down
+.PHONY: fmt vet test build run clean db-up db-down up down lint
 
 fmt:
 	go fmt ./...
 
 vet: fmt
 	go vet ./...
+
+lint:
+	golangci-lint run ./...
 
 test: vet
 	go test ./...

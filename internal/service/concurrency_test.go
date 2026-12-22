@@ -20,10 +20,10 @@ func flight(ch string, n, explodeAt int, r *rand.Rand) []domain.ReceivedMessage 
 	msgs := make([]domain.ReceivedMessage, 0, n)
 	for i := 1; i <= n; i++ {
 		var event domain.Event
-		switch {
-		case i == 1:
+		switch i {
+		case 1:
 			event = domain.Launched{Type: "Falcon-9", LaunchSpeed: r.Int64N(1000), Mission: "ARTEMIS"}
-		case i == explodeAt:
+		case explodeAt:
 			event = domain.Exploded{Reason: "PRESSURE_VESSEL_FAILURE"}
 		default:
 			switch r.IntN(3) {
