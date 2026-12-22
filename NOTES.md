@@ -450,8 +450,6 @@ Middleware (8.3):
 `FOR UPDATE` красный 5/5 — курсор застревает (1, 6, 8, 41…), журнал полный. Шаг 7 закрыт.
 В `e8ff12f` добавлена папка `task/` — описание задания и бинарники тестовой программы (darwin/linux), в git
 **намеренно**; `.exe` отсекает правило `*.exe` в `.gitignore`.
-Не сделано: helper `storedRocket` → `readRocket` с проверкой `EXISTS` (сейчас при отсутствии ракеты молча
-создаёт PENDING в откатываемой транзакции и сравнение может совпасть).
 
 8.1 — `3ec1989`: SIGTERM/SIGHUP/INT дают «listening → shutting down → stopped», exit 0; `PORT=9095` работает;
 занятый порт → `serve: listen tcp :9095: bind: address already in use`. Не прогнан сценарий «Shutdown ждёт
@@ -499,8 +497,7 @@ SQL-проверки этих прогонов.
 
 8.7 — `d291bff`: `README.md`, скриншоты и `docs/Architecture.jpg`, `monitoring/prometheus.yml` с одной целью.
 Цифры нагрузки в README приблизительные (с графиков), в Known issues — `EOF` в compose; ссылка на Kotlin
-относительная (`../rockets`) — заменить на URL репозитория, если он публичный. Не закоммичен `.dockerignore`
-(`docs` + перевод строки в конце).
+относительная (`../rockets`) — заменить на URL репозитория, если он публичный.
 
 Шаг 8 закрыт, кроме **8.6 — линтер и CI** (следующий). По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
 

@@ -1,7 +1,9 @@
-  .git
-  .idea
-  .claude
-  task
-  rockets
-  NOTES.md
-  *.md
+.git
+.idea
+.claude
+task
+rockets
+NOTES.md
+*.md
+docs
+lf
