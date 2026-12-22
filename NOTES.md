@@ -53,6 +53,7 @@ docker compose stop app  # SIGTERM приложению → graceful shutdown, E
 docker images | grep rockets # размер образов (Go 21.5 MB, Kotlin 575 MB)
 make run                 # go run с DATABASE_URL из Makefile (можно переопределить переменной окружения)
 GOFLAGS=-race make run   # сервер с детектором гонок (для нагрузки тестовой программой)
+PPROF_ADDR=127.0.0.1:6060 make run   # + pprof на отдельном порту: http://127.0.0.1:6060/debug/pprof/
 PORT=9095 make run       # другой порт (по умолчанию 8088)
 PPROF_ADDR=127.0.0.1:6060 make run
 
@@ -71,6 +72,12 @@ docker compose exec postgres psql -U rockets -c 'select version_id, is_applied f
 curl -s localhost:8088/metrics | grep -E '^(http_server_requests_seconds_count|pgxpool_)'   # наши метрики
 open http://localhost:9090/targets   # Prometheus: одна цель host.docker.internal:8088 — UP при make run и make up
 open http://localhost:3000/d/rockets # Grafana: дашборд «Rockets (Go)», без логина
+
+go test -run '^$' -bench . ./internal/codec     # бенчмарки без обычных тестов
+go tool pprof -http=:8081 'http://127.0.0.1:6060/debug/pprof/profile?seconds=20'   # CPU-профиль, View → Flame Graph
+curl -o /tmp/trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=3' && go tool trace /tmp/trace.out
+                         # чего ждут горутины: Synchronization / Network blocking profile
+DATABASE_URL='postgres://rockets@localhost:5432/rockets?pool_max_conns=25' make run   # другой размер пула
 
 task/darwin_arm64/rockets launch "http://localhost:8088/messages"            # нагрузка: 100 000 сообщений, 3 воркера
 task/darwin_arm64/rockets launch "http://localhost:8088/messages" -c 25 -m 20000   # 25 воркеров, 20 000 сообщений
@@ -250,15 +257,16 @@ respond_test.go              api:      writeJSON, writeProblem
       и `test` (`make test-race`); форматтер `gofmt` в `.golangci.yml`.
 - [ ] 9. **Инструменты Go** — после основного функционала, на коде проекта. *Стандартный тулчейн: тесты,
   покрытие, профилирование, сборка, зависимости.*
-  - [ ] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `go test -bench . -benchmem` — `codec.Parse`,
-    `domain.ApplyMessage`, `parseMessageRequest`, `ListRockets` на testcontainers.
+  - [ ] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `b.Loop()`, `go test -bench . -benchmem`. Сделан `BenchmarkParse`;
+    остальные (`domain.ApplyMessage`, `parseMessageRequest`, `ListRockets`) — если понадобятся: разбор — доли
+    процента времени запроса.
   - [ ] 9.2 `benchstat`: сравнение «до/после» со статистикой (`-count`), а не на глаз.
   - [ ] 9.3 Фаззинг: `FuzzXxx(f *testing.F)`, `go test -fuzz` — `codec.Parse`, `parseMessageRequest`,
     `parseRocketQuery`; найденные входы в `testdata/fuzz`.
   - [ ] 9.4 Покрытие: `go test -cover`, `-coverprofile` + `go tool cover -html`, покрытие работающего бинарника
     (`go build -cover` + `GOCOVERDIR`, прогон `curl`).
-  - [ ] 9.5 Профилирование: `-cpuprofile`/`-memprofile` + `go tool pprof` (top, list, flame graph),
-    `net/http/pprof` под нагрузкой, профили `block`/`mutex`, `go tool trace` (горутины в ожидании `FOR UPDATE`).
+  - [x] 9.5 Профилирование под нагрузкой (раньше 9.2–9.4: идём от проблемы, а не от инструмента): `net/http/pprof`
+    на отдельном порту, CPU-профиль, `go tool trace`. Не делали: `-memprofile`, профили `block`/`mutex`.
   - [ ] 9.6 Сборка: кросс-компиляция (`GOOS`/`GOARCH`), `-ldflags -X` (версия/коммит в бинарник), `-trimpath`,
     статическая сборка, `go:build`-теги.
   - [ ] 9.7 Зависимости и анализ: `go mod why`, `go mod graph`, `go list -m -u all`, `go get -u` (MVS на практике),
@@ -301,6 +309,12 @@ respond_test.go              api:      writeJSON, writeProblem
 - Ошибки наверх — `%w`; `%v` — когда сознательно прячем внутреннюю ошибку. Каждый уровень добавляет только свой
   контекст.
 - `ctx context.Context` — первым параметром во всех методах зависимостей; в поля структур не кладём.
+
+Профилирование (9.5):
+- pprof — второй `http.Server` в том же процессе (`cmd/rockets/debug.go`), только если задан `PPROF_ADDR`: на
+  публичном порту профилям не место, а `WriteTimeout` 10 с короче записи профиля.
+- Порядок поиска: нагрузка → профиль/trace → бенчмарк найденного места → правка и сравнение. CPU-профиль не
+  показывает ожидание, для него trace.
 
 Линтер (8.6):
 - `golangci-lint` v2 (`version: "2"`), линтеры добавляем по одному к набору по умолчанию.
@@ -531,7 +545,28 @@ SQL-проверки этих прогонов.
 По желанию: снять лимит вывода (`issues: max-issues-per-linter: 0`, `max-same-issues: 0`) — по умолчанию не больше
 трёх одинаковых замечаний, остальные скрыты.
 
-Шаг 8 закрыт. Следующий — **9.1, бенчмарки**. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
+9.1 — `BenchmarkParse`: 309 нс, 112 B, 5 аллокаций (`launchedWire`, три поля-указателя, `domain.Launched` в
+интерфейсе).
+
+9.5 — `make run`, 25 воркеров. CPU-профиль: занято 0.85 ядра из 12 (~7%), `parseMessageRequest` 0.6% — упираемся не
+в процессор. Trace, 3 с на вариант (по одному замеру — цифры приблизительные):
+
+| | Пул 12 | Пул 25 |
+|---|---|---|
+| Сообщений в секунду | 2 686 | 3 226 |
+| Ожидание `Acquire` на сообщение | 4.7 мс | 0 |
+| Ожидание Postgres на сообщение | 4.3 мс | 7.4 мс |
+| Одно обращение в `LockOrCreate` | 0.59 мс | 1.68 мс |
+| `Begin` / `Commit` | 0.53 / 0.92 мс | 0.64 / 1.25 мс |
+
+- На сообщение ~7 обращений к базе, почти все по ~0.55 мс, даже `Begin` — похоже, платим за дорогу до базы
+  (проброс порта Docker Desktop), а не за запросы.
+- Больший пул дал ~+20%: очередь в основном переехала из пула в базу. Размер по умолчанию не меняем.
+- Гипотеза, **не проверена**: рост `LockOrCreate` — очередь на `FOR UPDATE` одной ракеты. Проверить —
+  `pg_stat_activity` (`wait_event_type = 'Lock'`) под нагрузкой. Если верна, поможет меньше обращений к базе:
+  короче и запрос, и время удержания блокировки.
+
+Шаг 8 закрыт. Следующий — **9.3, фаззинг**. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
