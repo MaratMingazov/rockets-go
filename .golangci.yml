@@ -3,10 +3,14 @@ version: "2"
 linters:
   enable:
     - revive
+    - gochecksumtype
+    - exhaustive
   exclusions:
     presets:
       - comments
   settings:
+    gochecksumtype:
+      default-signifies-exhaustive: false
     errcheck:
       exclude-functions:
         - (github.com/jackc/pgx/v5.Tx).Rollback

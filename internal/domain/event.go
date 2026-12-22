@@ -4,6 +4,8 @@ import "time"
 
 // Event is a change reported for a rocket: one of Launched, SpeedIncreased,
 // SpeedDecreased, MissionChanged or Exploded.
+//
+//sumtype:decl
 type Event interface {
 	isEvent()
 }
