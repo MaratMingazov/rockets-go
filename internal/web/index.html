@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-backend="http">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -70,14 +70,14 @@
 </header>
 <main>
   <div class="bar">
-    <button class="primary" id="launch">launch</button>
+    <button class="primary" id="launch" disabled>launch</button>
     <span id="error" role="alert"></span>
   </div>
   <div id="rockets"></div>
 </main>
 <script>
-// The only part that knows where rockets live. To run without a server, replace these two functions.
-const backend = {
+// The only part that knows where rockets live: in the service, or in this tab when built by `make wasm`.
+const http = {
   async send(message) {
     const res = await fetch("/messages", { method: "POST", body: JSON.stringify(message) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
@@ -87,7 +87,47 @@ const backend = {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()).rockets;
   },
+  forget() {},
 };
+
+// The same Go handlers, compiled to WebAssembly. Their memory is lost with the tab,
+// so accepted messages are kept in localStorage and sent again after a reload.
+function wasm() {
+  const accepted = () => JSON.parse(localStorage.getItem("rockets-accepted") || "[]");
+  const keep = (messages) => localStorage.setItem("rockets-accepted", JSON.stringify(messages));
+  function request(method, path, body = "") {
+    const res = rocketsRequest(method, path, body);
+    if (res.status >= 400) throw new Error(JSON.parse(res.body).detail);
+    return res.body;
+  }
+  async function start() {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "wasm_exec.js";
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.append(script);
+    });
+    const go = new Go();
+    const { instance } = await WebAssembly.instantiateStreaming(fetch("rockets.wasm"), go.importObject);
+    go.run(instance);
+    for (const message of accepted()) request("POST", "/messages", JSON.stringify(message));
+  }
+  const ready = start();
+  return {
+    async send(message) {
+      await ready;
+      request("POST", "/messages", JSON.stringify(message));
+      keep([...accepted(), message]);
+    },
+    async list() {
+      await ready;
+      return JSON.parse(request("GET", "/rockets")).rockets;
+    },
+    forget(channel) { keep(accepted().filter((m) => m.metadata.channel !== channel)); },
+  };
+}
+const backend = document.documentElement.dataset.backend === "wasm" ? wasm() : http;
 
 // ---------- Diorama: a floating slab with a launch pad, one per rocket. Look and proportions follow KotlinView (iso-scene.js) ----------
 
@@ -371,7 +411,7 @@ function body(rocket) {
 
   const newMission = () => act(rocket, "RocketMissionChanged", { newMission: pick(MISSIONS.filter((m) => m !== state?.mission)) });
   const actions = exploded
-    ? el("div", "actions", button("remove", "", () => { mine = mine.filter((r) => r !== rocket); save(); render(); }))
+    ? el("div", "actions", button("remove", "", () => { mine = mine.filter((r) => r !== rocket); save(); backend.forget(rocket.channel); render(); }))
     : el("div", "actions",
       button("faster", "", () => act(rocket, "RocketSpeedIncreased", { by: 1000 })),
       button("slower", "", () => act(rocket, "RocketSpeedDecreased", { by: 1000 })),
@@ -425,7 +465,7 @@ $("launch").onclick = () => {
   act(rocket, "RocketLaunched", { type: pick(TYPES), launchSpeed: 1000, mission: pick(MISSIONS) });
 };
 
-refresh();
+refresh().then(() => { $("launch").disabled = false; }); // WebAssembly takes a moment to load
 setInterval(refresh, 1000);
 </script>
 </body>

@@ -45,4 +45,4 @@ wasm:
 	mkdir -p dist
 	GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o dist/rockets.wasm ./cmd/wasm
 	cp "$(shell go env GOROOT)/lib/wasm/wasm_exec.js" dist/
-	cp internal/web/index.html dist/
+	sed 's/data-backend="http"/data-backend="wasm"/' internal/web/index.html > dist/index.html
