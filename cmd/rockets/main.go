@@ -23,6 +23,8 @@ import (
 
 const shutdownTimeout = 7 * time.Second
 
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -80,7 +82,7 @@ func run() error {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Printf("rockets listening on %s", srv.Addr)
+		log.Printf("rockets %s listening on %s", version, srv.Addr)
 		serveErr <- srv.ListenAndServe()
 	}()
 

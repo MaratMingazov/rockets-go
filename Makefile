@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := build
 
 export DATABASE_URL ?= postgres://rockets@localhost:5432/rockets
+VERSION ?= $(shell git describe --tags --always --dirty)
 
 .PHONY: fmt vet test build run clean db-up db-down up down lint test-race
 
@@ -17,7 +18,7 @@ test: vet
 	go test ./...
 
 build: vet
-	go build -o rockets ./cmd/rockets
+	go build -ldflags="-X main.version=$(VERSION)" -o rockets ./cmd/rockets
 
 run:
 	go run ./cmd/rockets

@@ -65,15 +65,30 @@ golangci-lint fmt               # исправить форматировани�
 gh run watch                    # следить за запуском CI (или вкладка Actions на GitHub)
 golangci-lint config verify     # проверить .golangci.yml: `run` неизвестные ключи молча пропускает
 
-docker compose exec postgres psql -U rockets -c '\dt'      # таблицы в базе из compose
-docker compose exec postgres psql -U rockets -c 'select version_id, is_applied from goose_db_version'
-                         # применённые миграции (0 — служебная запись goose)
+go test -coverprofile=/tmp/cover.out ./...   # прогонит тесты и запишет, какие строки выполнялись.         
+  go tool cover -html=/tmp/cover.out          #     откроет в браузере код: зелёное выполнялось, красное нет  
+  
+  
+  go run golang.org/x/vuln/cmd/govulncheck@latest ./... #
+  Как она работает                                                                                                                                                                                                                                           
+  1. Смотрит, какие версии библиотек и какая версия Go у проекта.                                                                
+  2. Сверяет их с базой уязвимостей.                                                                                             
+  3. Проверяет, доходит ли наш код до уязвимой функции.  
 
 curl -s localhost:8088/metrics | grep -E '^(http_server_requests_seconds_count|pgxpool_)'   # наши метрики
 open http://localhost:9090/targets   # Prometheus: одна цель host.docker.internal:8088 — UP при make run и make up
 open http://localhost:3000/d/rockets # Grafana: дашборд «Rockets (Go)», без логина
 
 go test -run '^$' -bench . ./internal/codec     # бенчмарки без обычных тестов
+go test -run '^$' -fuzz FuzzParse -fuzztime 20s ./internal/codec   # фаззинг; входы — в кэше Go (go clean -fuzzcache)
+go test -coverprofile=/tmp/cover.out ./... && go tool cover -html=/tmp/cover.out   # непокрытые строки — красные
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...   # известные уязвимости в зависимостях и stdlib
+make build               # бинарник с версией из git; в логе при старте "rockets 9755d82 listening on :8088"
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/rockets-linux ./cmd/rockets
+                         # кросс-компиляция для Linux на Mac; проверить формат — file /tmp/rockets-linux
+go mod why -m golang.org/x/crypto   # зачем нужен модуль (цепочка импортов)
+go list -m -u all        # что можно обновить
+
 go tool pprof -http=:8081 'http://127.0.0.1:6060/debug/pprof/profile?seconds=20'   # CPU-профиль, View → Flame Graph
 curl -o /tmp/trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=3' && go tool trace /tmp/trace.out
                          # чего ждут горутины: Synchronization / Network blocking profile
@@ -261,16 +276,15 @@ respond_test.go              api:      writeJSON, writeProblem
     остальные (`domain.ApplyMessage`, `parseMessageRequest`, `ListRockets`) — если понадобятся: разбор — доли
     процента времени запроса.
   - [ ] 9.2 `benchstat`: сравнение «до/после» со статистикой (`-count`), а не на глаз.
-  - [ ] 9.3 Фаззинг: `FuzzXxx(f *testing.F)`, `go test -fuzz` — `codec.Parse`, `parseMessageRequest`,
-    `parseRocketQuery`; найденные входы в `testdata/fuzz`.
-  - [ ] 9.4 Покрытие: `go test -cover`, `-coverprofile` + `go tool cover -html`, покрытие работающего бинарника
-    (`go build -cover` + `GOCOVERDIR`, прогон `curl`).
+  - [x] 9.3 Фаззинг: `FuzzParse` (`codec`) — не паникует, любая ошибка — `ErrInvalidMessage`, `Parse(Encode(e)) == e`.
+    Одного примера достаточно, `parseMessageRequest` и `parseRocketQuery` не делаем.
+  - [x] 9.4 Покрытие: `-coverprofile` + `go tool cover -html`. `GOCOVERDIR` (покрытие бинарника) не делали.
   - [x] 9.5 Профилирование под нагрузкой (раньше 9.2–9.4: идём от проблемы, а не от инструмента): `net/http/pprof`
     на отдельном порту, CPU-профиль, `go tool trace`. Не делали: `-memprofile`, профили `block`/`mutex`.
-  - [ ] 9.6 Сборка: кросс-компиляция (`GOOS`/`GOARCH`), `-ldflags -X` (версия/коммит в бинарник), `-trimpath`,
-    статическая сборка, `go:build`-теги.
-  - [ ] 9.7 Зависимости и анализ: `go mod why`, `go mod graph`, `go list -m -u all`, `go get -u` (MVS на практике),
-    `govulncheck`, анализаторы `go vet`, `go doc`, `go generate`.
+  - [x] 9.6 Сборка: версия из git в бинарнике (`-ldflags "-X main.version=..."` в `make build`), кросс-компиляция
+    (`GOOS`/`GOARCH`). `go:build`-теги не делали.
+  - [x] 9.7 Зависимости: `govulncheck`, `go mod why -m`, `go mod graph`. Обновления (`go get -u`), `go doc`,
+    `go generate` не делали.
 
   Задел раньше: `go test -race` — шаг 7; `net/http/pprof` и кросс-компиляция для Docker — шаг 8 (отмечать там,
   что это часть шага 9).
@@ -566,7 +580,15 @@ SQL-проверки этих прогонов.
   `pg_stat_activity` (`wait_event_type = 'Lock'`) под нагрузкой. Если верна, поможет меньше обращений к базе:
   короче и запрос, и время удержания блокировки.
 
-Шаг 8 закрыт. Следующий — **9.3, фаззинг**. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
+9.3 — ~10 млн входов за 20 с, ошибок нет. 9.4 — `domain`, `pgmetrics` 100%, `api` 98.6%, `codec` 98.5%, `store` 87.5%,
+`service` 83.3%: непокрыты в основном ветки «база вернула ошибку», за процентом не гонимся. 9.7 — уязвимостей в
+вызываемом коде 0; одна в модуле `x/crypto` (`openpgp`, GO-2026-5932) — его приводит `testcontainers`, в бинарник
+не попадает. Модулей: в бинарнике 19, с тестами 60, в графе 159.
+
+9.6 — `var version = "dev"` в `main.go`, `make build` подставляет `git describe --tags --always --dirty`. `dev` остаётся
+при `make run` и в Docker: `.git` в `.dockerignore`, версию туда надо передавать через `ARG` (не сделано).
+
+Шаг 8 закрыт. Следующий — **9.2, `benchstat`**, последний в шаге 9. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`
