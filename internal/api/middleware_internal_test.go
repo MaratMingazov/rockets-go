@@ -18,7 +18,7 @@ func serveRecovered(h http.HandlerFunc) (rec *httptest.ResponseRecorder, panicke
 }
 
 func TestRecoverPanicsBeforeResponse(t *testing.T) {
-	rec, panicked := serveRecovered(func(w http.ResponseWriter, r *http.Request) {
+	rec, panicked := serveRecovered(func(_ http.ResponseWriter, _ *http.Request) {
 		panic("boom")
 	})
 
@@ -43,14 +43,14 @@ func TestRecoverPanicsAfterResponseStarted(t *testing.T) {
 	}{
 		{
 			name: "after WriteHeader",
-			handler: func(w http.ResponseWriter, r *http.Request) {
+			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				panic("boom")
 			},
 		},
 		{
 			name: "after Write",
-			handler: func(w http.ResponseWriter, r *http.Request) {
+			handler: func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`{"rockets":[`))
 				panic("boom")
 			},
@@ -72,7 +72,7 @@ func TestRecoverPanicsAfterResponseStarted(t *testing.T) {
 }
 
 func TestRecoverPanicsPassesAbortHandler(t *testing.T) {
-	rec, panicked := serveRecovered(func(w http.ResponseWriter, r *http.Request) {
+	rec, panicked := serveRecovered(func(_ http.ResponseWriter, _ *http.Request) {
 		panic(http.ErrAbortHandler)
 	})
 

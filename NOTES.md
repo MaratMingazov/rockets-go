@@ -55,13 +55,12 @@ GOFLAGS=-race make run   # сервер с детектором гонок (дл
 PORT=9095 make run       # другой порт (по умолчанию 8088)
 go build -o rockets ./cmd/rockets && ./rockets   # бинарник; в другом терминале:
 
-  brew install golangci-lint                                                                                                     
-  golangci-lint version                                                                                                          
-  golangci-lint run ./...  
-  
-  make lint                    # покажет файлы с неправильным порядком                                                           
-  golangci-lint fmt --diff     # что изменится, файлы не трогает                                                                 
-  golangci-lint fmt            # исправит    
+brew install golangci-lint      # версия 2.16.0; в CI фиксируем ту же
+golangci-lint version
+make lint                       # golangci-lint run ./... : линтеры + порядок импортов, файлы не меняет
+golangci-lint fmt --diff        # что изменит форматтер (gci), файлы не трогает
+golangci-lint fmt               # исправить порядок импортов на месте
+golangci-lint config verify     # проверить .golangci.yml: `run` неизвестные ключи молча пропускает
 
 docker compose exec postgres psql -U rockets -c '\dt'      # таблицы в базе из compose
 docker compose exec postgres psql -U rockets -c 'select version_id, is_applied from goose_db_version'
@@ -239,10 +238,12 @@ respond_test.go              api:      writeJSON, writeProblem
   - [x] 8.7 `README.md` на английском по образцу Kotlin: запуск, API, архитектура, обработка ошибок, тесты,
     нагрузка со скриншотами из `docs/`, Go vs Kotlin, масштабирование, known issues, ограничения (номер 8.7, хотя
     сделан раньше 8.6). Цифры нагрузки — с графиков `make run`.
-  - [ ] 8.6 `golangci-lint` (`.golangci.yml`: `errcheck`, `gosec`, `exhaustive` — полнота `switch` по «enum»
-    `Status`/`SortField`, `gochecksumtype` — полнота type switch по `domain.Event` с `//sumtype:decl`, `gci` —
-    группы импортов, `revive`); `make lint`, `make test-race`; GitHub Actions: `gofmt` без изменения файлов,
-    vet, lint, тесты.
+  - [ ] 8.6 линтер и CI.
+    - [x] 8.6a `golangci-lint`: `.golangci.yml` (набор по умолчанию + `revive`, форматтер `gci`), `make lint`.
+    - [ ] 8.6b `exhaustive` — полнота `switch` по «enum» `Status`/`SortField`, `gochecksumtype` — полнота type
+      switch по `domain.Event` с `//sumtype:decl`, `gosec`.
+    - [ ] 8.6c GitHub Actions на `push` в `main` и `pull_request`: форматирование без изменения файлов (форматтер
+      `gofmt` в `.golangci.yml`), vet, lint, тесты; `make test-race`.
 - [ ] 9. **Инструменты Go** — после основного функционала, на коде проекта. *Стандартный тулчейн: тесты,
   покрытие, профилирование, сборка, зависимости.*
   - [ ] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `go test -bench . -benchmem` — `codec.Parse`,
@@ -292,10 +293,18 @@ respond_test.go              api:      writeJSON, writeProblem
   `encoding/json` проверяем по своему префиксу, формат ответа — тестом на точную строку JSON.
 - Интерфейс заводим, когда у него уже есть второй пользователь (фейк, вторая реализация) или он разворачивает
   зависимость между пакетами; иначе — конкретный тип (`service.New(*pgxpool.Pool)`, `*prometheus.Registry`).
-- Импорты — три группы: stdlib, внешние модули, свои пакеты.
+- Импорты — три группы: stdlib, внешние модули, свои пакеты (проверяет `gci`).
 - Ошибки наверх — `%w`; `%v` — когда сознательно прячем внутреннюю ошибку. Каждый уровень добавляет только свой
   контекст.
 - `ctx context.Context` — первым параметром во всех методах зависимостей; в поля структур не кладём.
+
+Линтер (8.6):
+- `golangci-lint` v2 (`version: "2"`), линтеры добавляем по одному к набору по умолчанию.
+- `errcheck`: в исключениях только `pgx.Tx.Rollback` и `sql.DB.Close` (идиомы с `defer`), остальное намеренно
+  игнорируемое — явно `_ =` / `_, _ =`. Непроверенный `tx.Commit` по-прежнему ловится.
+- `revive` с пресетом исключений `comments` (код без doc-комментариев); неиспользуемые параметры — `_`.
+- `make lint` не зависит от `vet` (`govet` уже внутри, а `vet` тянет `fmt`, который меняет файлы); `test` и
+  `build` не зависят от `lint`.
 
 Домен:
 - `domain.Rocket` — данные, передаётся по значению; `ApplyMessage` возвращает новое состояние (аналог
@@ -464,15 +473,12 @@ Middleware (8.3):
 `make up`/`make down` и `make db-up` + `make run` проверены. Всё остановлено.
 
 Мелочи отдельными коммитами:
-- `Dockerfile`, `.dockerignore`: строки сдвинуты на 2 пробела; нет перевода строки в конце у `Dockerfile`;
+- `Dockerfile`: строки сдвинуты на 2 пробела, нет перевода строки в конце;
 - `main.go`: пустая строка перед `}` в `run`;
-- неиспользуемый `ctx` назван `ctx`, а не `_`: фейки в `handler_test.go` (`Receive`, `ListRockets`,
-  `FindRocket`); там же doc-комментарии у фейков и helper'ов (правило «без комментариев»);
+- `handler_test.go`: doc-комментарии у фейков и helper'ов (правило «без комментариев»);
 - GoLand File Nesting: к правилу `.go` добавить суффикс `_internal_test.go`;
 - SQL в `Update` одной строкой (~230 символов) — разбить на строки по смыслу;
-- GoLand при автоимпорте кладёт свои пакеты в группу внешних — включить группировку *Current project packages*
-  (Code Style → Go → Imports) или проверять `goimports -local github.com/MaratMingazov/rockets-go -l .`.
-  Хвостовые пробелы (копирование из терминала) — `grep -rn '[[:space:]]$' --include='*.go' .`.
+- хвостовые пробелы (копирование из терминала) — `grep -rn '[[:space:]]$' --include='*.go' .`.
 
 8.3a — `e1e1424`: `recoverPanics` + тесты; вручную `panic("boom")` в `health` → `500` problem+json и стек в логе,
 без middleware — `Empty reply from server`. 8.3b (404/405) и 8.3c (лог запросов) выкинуты.
@@ -505,7 +511,12 @@ SQL-проверки этих прогонов.
 Цифры нагрузки в README приблизительные (с графиков), в Known issues — `EOF` в compose; ссылка на Kotlin
 относительная (`../rockets`) — заменить на URL репозитория, если он публичный.
 
-Шаг 8 закрыт, кроме **8.6 — линтер и CI** (следующий). По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
+8.6a — `2e2e03a` (`golangci-lint`, `make lint`), `1cc8e06` (`gci`), `revive` — ещё не закоммичен. Багов линтер не
+нашёл: 5 непроверенных ошибок, которые можно игнорировать, один `switch` и неиспользуемые параметры.
+По желанию: снять лимит вывода (`issues: max-issues-per-linter: 0`, `max-same-issues: 0`) — по умолчанию не больше
+трёх одинаковых замечаний, остальные скрыты.
+
+Шаг 8 закрыт, кроме **8.6b — полнота `switch`** (следующий) и **8.6c — CI**. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`

@@ -1,6 +1,11 @@
 version: "2"
 
 linters:
+  enable:
+    - revive
+  exclusions:
+    presets:
+      - comments
   settings:
     errcheck:
       exclude-functions:

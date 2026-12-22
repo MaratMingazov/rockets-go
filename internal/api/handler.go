@@ -34,7 +34,7 @@ func (h *Handler) Routes() http.Handler {
 	return measureRequests(h.requestDuration, recoverPanics(mux))
 }
 
-func health(w http.ResponseWriter, r *http.Request) {
+func health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"UP"}`))
