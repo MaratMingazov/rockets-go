@@ -5,9 +5,15 @@ linters:
     - revive
     - gochecksumtype
     - exhaustive
+    - gosec
   exclusions:
     presets:
       - comments
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+        text: G404
   settings:
     gochecksumtype:
       default-signifies-exhaustive: false
@@ -15,6 +21,9 @@ linters:
       exclude-functions:
         - (github.com/jackc/pgx/v5.Tx).Rollback
         - (*database/sql.DB).Close
+    gosec:
+      excludes:
+        - G706
 
 formatters:
   enable:

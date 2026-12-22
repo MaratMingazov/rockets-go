@@ -22,7 +22,7 @@ func recoverPanics(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			log.Printf("panic on %s %s: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
+			log.Printf("panic on %s %q: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
 			if tw.status != 0 {
 				panic(http.ErrAbortHandler)
 			}
