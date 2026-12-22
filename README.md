@@ -1,5 +1,7 @@
 # Rockets (Go) 🚀
 
+![UI](docs/UI.png)
+
 A Go service that consumes rocket state-change messages — which arrive **out of order** and **at least once** — and
 exposes the current state of every rocket through a REST API.
 

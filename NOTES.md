@@ -89,6 +89,8 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tm
 go mod why -m golang.org/x/crypto   # зачем нужен модуль (цепочка импортов)
 go list -m -u all        # что можно обновить
 
+go test -run '^$' -bench Parse -count 10 -benchtime 0.3s ./internal/codec > /tmp/old.txt   # до; после правки — new.txt
+go run golang.org/x/perf/cmd/benchstat@latest /tmp/old.txt /tmp/new.txt   # `~` — шум, процент и p < 0.05 — разница
 go tool pprof -http=:8081 'http://127.0.0.1:6060/debug/pprof/profile?seconds=20'   # CPU-профиль, View → Flame Graph
 curl -o /tmp/trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=3' && go tool trace /tmp/trace.out
                          # чего ждут горутины: Synchronization / Network blocking profile
@@ -156,6 +158,7 @@ internal/api            HTTP-обработчики, конверт запрос
 internal/service        транзакции, алгоритм курсора и буфера
 internal/store          SQL (pgx)
 internal/store/migrations   SQL-миграции (`//go:embed` видит только папку пакета и ниже, поэтому не в корне)
+internal/web            страница с ракетами (index.html без сборки и зависимостей)
 internal/pgtest         запуск Postgres (testcontainers) + миграции для тестов; импортируют только тесты
 internal/pgmetrics      метрики пула pgx для Prometheus (свой Collector); импортирует только main
 monitoring/             prometheus.yml, provisioning и дашборд Grafana (поднимаются в compose всегда)
@@ -270,12 +273,12 @@ respond_test.go              api:      writeJSON, writeProblem
       `switch` по «enum» `Status`/`SortField`/`SortOrder`, `gosec`.
     - [x] 8.6c GitHub Actions (`.github/workflows/ci.yml`): на `push` в `main` и `pull_request`, параллельно `lint`
       и `test` (`make test-race`); форматтер `gofmt` в `.golangci.yml`.
-- [ ] 9. **Инструменты Go** — после основного функционала, на коде проекта. *Стандартный тулчейн: тесты,
+- [x] 9. **Инструменты Go** — после основного функционала, на коде проекта. *Стандартный тулчейн: тесты,
   покрытие, профилирование, сборка, зависимости.*
-  - [ ] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `b.Loop()`, `go test -bench . -benchmem`. Сделан `BenchmarkParse`;
+  - [x] 9.1 Бенчмарки: `BenchmarkXxx(b *testing.B)`, `b.Loop()`, `go test -bench . -benchmem`. Сделан `BenchmarkParse`;
     остальные (`domain.ApplyMessage`, `parseMessageRequest`, `ListRockets`) — если понадобятся: разбор — доли
     процента времени запроса.
-  - [ ] 9.2 `benchstat`: сравнение «до/после» со статистикой (`-count`), а не на глаз.
+  - [x] 9.2 `benchstat`: сравнение «до/после» со статистикой (`-count 10`), а не на глаз.
   - [x] 9.3 Фаззинг: `FuzzParse` (`codec`) — не паникует, любая ошибка — `ErrInvalidMessage`, `Parse(Encode(e)) == e`.
     Одного примера достаточно, `parseMessageRequest` и `parseRocketQuery` не делаем.
   - [x] 9.4 Покрытие: `-coverprofile` + `go tool cover -html`. `GOCOVERDIR` (покрытие бинарника) не делали.
@@ -288,6 +291,15 @@ respond_test.go              api:      writeJSON, writeProblem
 
   Задел раньше: `go test -race` — шаг 7; `net/http/pprof` и кросс-компиляция для Docker — шаг 8 (отмечать там,
   что это часть шага 9).
+
+- [ ] 10. **Страница с ракетами** — визуализация сервиса, потом бесплатная публичная версия без сервера. HTML и JS
+  пишет ассистент, Go — я.
+  - [ ] 10.1 Страница внутри сервиса: `internal/web/index.html` (готова), `//go:embed`, маршрут `GET /{$}`, тест.
+    Кнопки шлют `POST /messages`, состояние — `GET /rockets` раз в секунду. *`embed`, шаблон `{$}`.*
+  - [ ] 10.2 Определиться с видом страницы.
+  - [ ] 10.3 WebAssembly: `domain` + `codec` и порядок/буфер/дубликаты в памяти (сейчас они в `service` поверх
+    Postgres), функции для JS. *`GOOS=js GOARCH=wasm`, `syscall/js`, build-теги.*
+  - [ ] 10.4 Публикация на GitHub Pages через GitHub Actions.
 
 ## Формат работы
 
@@ -329,6 +341,18 @@ respond_test.go              api:      writeJSON, writeProblem
   публичном порту профилям не место, а `WriteTimeout` 10 с короче записи профиля.
 - Порядок поиска: нагрузка → профиль/trace → бенчмарк найденного места → правка и сравнение. CPU-профиль не
   показывает ожидание, для него trace.
+
+Страница (10):
+- Вид — стиль проекта `../KotlinView`: тёмная страница «Night Harbour» и изометрическая диорама на парящей плите
+  (`docs/DIORAMAS.md` там). У каждой ракеты своя плитка: остров с площадкой, под ним
+  состояние и кнопки. Высота ракеты = скорость (0…10 000), цвет и растительность — от `channel`.
+  Движок не подключён: нужное (проекция, коробки, деревья) написано заново внутри `index.html`, чтобы остался один файл.
+- Один HTML-файл без фреймворка; всё общение с сервером — объект `backend` (`send`, `list`): для WebAssembly
+  меняем только его.
+- Номера сообщений считает страница (`localStorage`): API курсор не отдаёт. Поэтому видны только ракеты,
+  запущенные с неё. Недоставленное сообщение остаётся на карточке (`Retry`) — дыры в номерах не будет.
+  Галочку «придержать сообщение» (показывала порядок) пока убрали.
+- GitHub Pages только раздаёт файлы: без сервера и Postgres, ракеты живут в браузере посетителя.
 
 Линтер (8.6):
 - `golangci-lint` v2 (`version: "2"`), линтеры добавляем по одному к набору по умолчанию.
@@ -588,7 +612,12 @@ SQL-проверки этих прогонов.
 9.6 — `var version = "dev"` в `main.go`, `make build` подставляет `git describe --tags --always --dirty`. `dev` остаётся
 при `make run` и в Docker: `.git` в `.dockerignore`, версию туда надо передавать через `ARG` (не сделано).
 
-Шаг 8 закрыт. Следующий — **9.2, `benchstat`**, последний в шаге 9. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
+9.2 — `json.Unmarshal` против `json.NewDecoder(bytes.NewReader(...)).Decode` в `codec.Parse` (правка временная): 294 → 416 нс
+(+41%), 112 → 600 B, 5 → 10 аллокаций. Есть байты — `Unmarshal` (ещё и ловит хвост после JSON), есть поток —
+`Decoder`. На фоне ~9 мс запроса под нагрузкой разница незаметна.
+
+**Шаги 1–9 закрыты.** Начат шаг 10: `index.html` написан и проверен на временной копии (`#2` придержан, `#3` и `#4`
+отправлены — скорость 1000; отправлен `#2` — сразу 4000). Следующий — **10.1, Go-часть**. По желанию: 8.3d (`slog`), мини-шаг `domain.Channel`.
 
 Не решено по 4.2b:
 - `writeBody`: сначала `json.Marshal`, потом заголовки и `Write` — тогда ошибка кодирования даёт `500`

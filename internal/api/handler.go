@@ -31,6 +31,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /messages", h.postMessage)
 	mux.HandleFunc("GET /rockets", h.listRockets)
 	mux.HandleFunc("GET /rockets/{channel}", h.getRocket)
+	mux.HandleFunc("GET /{$}", index)
 	return measureRequests(h.requestDuration, recoverPanics(mux))
 }
 

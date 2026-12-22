@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rockets</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='rotate(40 16 16)'%3E%3Cpath d='M12 24Q11 28 16 32Q21 28 20 24Z' fill='%23f2a65a'/%3E%3Cpath d='M11 15L5 22V26L11 23ZM21 15L27 22V26L21 23Z' fill='%23e0675f'/%3E%3Cpath d='M10 24V11Q10 4 16 0Q22 4 22 11V24Z' fill='%23c3d2de'/%3E%3Cpath d='M10.3 9Q11.3 3.4 16 0Q20.7 3.4 21.7 9Z' fill='%23e88f7a'/%3E%3Ccircle cx='16' cy='14.5' r='3' fill='%237cc4e4'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  /* Night Harbour: the dark theme of KotlinView. The diorama has its own palette, see PALETTE. */
+  :root {
+    color-scheme: dark;
+    --bg: #14202b; --panel: #1c2b38; --border: #2a3c4b; --text: #d6e2ea; --dim: #7f95a6;
+    --keyword: #f0b37e; --fn: #7cc4e4; --num: #8fd3c1; --out: #8fcf7a; --fail: #f08a7e;
+    --shadow: 0 2px 0 rgba(0, 0, 0, .3), 0 6px 18px rgba(0, 0, 0, .35);
+    --grid: #1d2c39;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    font: 13px/1.5 "JetBrains Mono", ui-monospace, Menlo, monospace;
+    background-color: var(--bg);
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 32px 32px; background-position: -1px -1px;
+  }
+  .topbar {
+    position: sticky; top: 0; z-index: 1; height: 48px; padding: 0 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
+  h1 svg { width: 22px; height: 22px; }
+  .github { display: flex; padding: 6px; border-radius: 6px; color: var(--dim); }
+  .github:hover { color: var(--text); }
+  .github svg { width: 20px; height: 20px; fill: currentColor; }
+  main { max-width: 1240px; margin: 0 auto; padding: 14px 24px 32px; }
+  button {
+    font: inherit; color: var(--fn); background: var(--bg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 2px 10px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: currentColor; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { color: var(--out); }
+  button.danger { color: var(--fail); }
+  button.retry { color: var(--keyword); }
+  :focus-visible { outline: 2px solid var(--keyword); outline-offset: 2px; }
+  .scene svg { display: block; width: 100%; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 14px; }
+  #error { color: var(--fail); }
+  #rockets { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .tile {
+    display: flex; flex-direction: column; gap: 8px; padding: 8px 14px 14px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
+  }
+  .tile > .body { display: flex; flex-direction: column; gap: 8px; }
+  .info { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; min-width: 0; }
+  .name { font-weight: bold; color: var(--rocket); overflow-wrap: anywhere; }
+  .speed { color: var(--num); font-size: 15px; font-weight: bold; }
+  .dim { color: var(--dim); overflow-wrap: anywhere; }
+  .fail { color: var(--fail); }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .messages { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+</style>
+</head>
+<body>
+<header class="topbar"><h1><svg viewBox="0 0 32 32" aria-hidden="true"><g transform="rotate(40 16 16)"><path d="M12 24Q11 28 16 32Q21 28 20 24Z" fill="#f2a65a"/><path d="M11 15L5 22V26L11 23ZM21 15L27 22V26L21 23Z" fill="#e0675f"/><path d="M10 24V11Q10 4 16 0Q22 4 22 11V24Z" fill="#c3d2de"/><path d="M10.3 9Q11.3 3.4 16 0Q20.7 3.4 21.7 9Z" fill="#e88f7a"/><circle cx="16" cy="14.5" r="3" fill="#7cc4e4"/></g></svg>Rockets</h1>
+  <a class="github" href="https://github.com/MaratMingazov/rockets-go" target="_blank" rel="noopener" aria-label="Source code on GitHub">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+  </a>
+</header>
+<main>
+  <div class="bar">
+    <button class="primary" id="launch">launch</button>
+    <span id="error" role="alert"></span>
+  </div>
+  <div id="rockets"></div>
+</main>
+<script>
+// The only part that knows where rockets live. To run without a server, replace these two functions.
+const backend = {
+  async send(message) {
+    const res = await fetch("/messages", { method: "POST", body: JSON.stringify(message) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
+  },
+  async list() {
+    const res = await fetch("/rockets");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()).rockets;
+  },
+};
+
+// ---------- Diorama: a floating slab with a launch pad, one per rocket. Look and proportions follow KotlinView (iso-scene.js) ----------
+
+const TOP_SPEED = 10000;
+const Scene = (() => {
+  const PALETTE = {
+    grass: "#9fd67c", soil: "#d8c39a", pad: "#8d949c", curb: "#f1e8d6", hazard: "#e8b83a", hull: "#fff6ea",
+    glass: "#bfe3f2", building: "#fff1dc", roof: "#e88f7a", trunk: "#9a6b4a", pine: "#5e9f58",
+    greens: ["#7cc36b", "#6cb862", "#97d070", "#84c467"], flowers: ["#ffffff", "#f7a8b8", "#ffd86b", "#c9a7f0"],
+    label: "#fff8ec", labelText: "#6b4f3a", shadow: "#3b4a6b",
+  };
+  const S = 30;            // pixels per cell
+  const RISE = 3.6;         // cells between the pad and the top of the sky
+  const SLAB = { w: 4.4, d: 4.4 };
+  const PAD = [2.3, 2.5];
+  const P = (x, y, z = 0) => [(x - y) * 0.866 * S, (x + y) * 0.5 * S - z * S];
+
+  function svg(tag, attrs = {}, ...children) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    node.append(...children);
+    return node;
+  }
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const shade = (hex, k) => "#" + rgb(hex).map((c) => Math.round(k >= 0 ? c + (255 - c) * k : c * (1 + k)).toString(16).padStart(2, "0")).join("");
+  const points = (list) => list.map((p) => P(...p).map((n) => n.toFixed(1)).join(",")).join(" ");
+  const face = (list, fill) => svg("polygon", { points: points(list), fill, stroke: fill, "stroke-width": .6, "stroke-linejoin": "round" });
+  const disc = (x, y, z, r, attrs) => {
+    const [cx, cy] = P(x, y, z);
+    return svg("ellipse", { cx, cy, rx: r * S * 1.225, ry: r * S * .707, ...attrs });
+  };
+  // Sun from the back left: the left face is lighter than the right one
+  function box(x, y, z, w, d, h, color) {
+    return svg("g", {},
+      face([[x, y + d, z], [x + w, y + d, z], [x + w, y + d, z + h], [x, y + d, z + h]], shade(color, -.15)),
+      face([[x + w, y, z], [x + w, y + d, z], [x + w, y + d, z + h], [x + w, y, z + h]], shade(color, -.32)),
+      face([[x, y, z + h], [x + w, y, z + h], [x + w, y + d, z + h], [x, y + d, z + h]], shade(color, .1)));
+  }
+  const softShadow = (x, y, r) => disc(x + r * .5, y, 0, r, { fill: PALETTE.shadow, opacity: .2, filter: "url(#soft)" });
+
+  function pine(x, y, k) {
+    const [cx, cy] = P(x, y, .2 * k);
+    const g = svg("g", {}, softShadow(x, y, .34 * k), box(x - .05, y - .05, 0, .1, .1, .25 * k, PALETTE.trunk));
+    for (let i = 0; i < 3; i++) {
+      const w = (15 - i * 3.5) * k, by = cy - i * 10 * k, ty = by - 18 * k;
+      g.append(svg("polygon", { points: `${cx - w},${by} ${cx},${by + 3 * k} ${cx},${ty}`, fill: shade(PALETTE.pine, .08) }),
+        svg("polygon", { points: `${cx},${by + 3 * k} ${cx + w},${by} ${cx},${ty}`, fill: shade(PALETTE.pine, -.15) }));
+    }
+    return g;
+  }
+  function tree(x, y, k, crown) {
+    const [cx, cy] = P(x, y, .85 * k), r = 14 * k;
+    return svg("g", {}, softShadow(x, y, .42 * k), box(x - .07, y - .07, 0, .14, .14, .5 * k, PALETTE.trunk),
+      svg("circle", { cx, cy, r, fill: crown }),
+      svg("circle", { cx: cx + r * .25, cy: cy + r * .2, r: r * .75, fill: shade(crown, -.1), opacity: .5 }),
+      svg("circle", { cx: cx - r * .3, cy: cy - r * .35, r: r * .42, fill: shade(crown, .3) }));
+  }
+  function bush(x, y, k, green) {
+    const [cx, cy] = P(x, y, .15), g = svg("g", {}, softShadow(x, y, .28 * k));
+    for (const [dx, dy, r, c] of [[-5, 2, 6, -.1], [5, 2, 6, -.1], [0, -3, 7, 0], [-2, -6, 2.5, .35]]) {
+      g.append(svg("circle", { cx: cx + dx * k, cy: cy + dy * k, r: r * k, fill: shade(green, c) }));
+    }
+    return g;
+  }
+
+  function slab() {
+    const { w, d } = SLAB, t = .35, turf = .07, corner = .6, base = [];
+    for (const [cx, cy, from] of [[w - corner, corner, -90], [w - corner, d - corner, 0], [corner, d - corner, 90], [corner, corner, 180]]) {
+      for (let i = 0; i <= 6; i++) {
+        const a = (from + i * 15) * Math.PI / 180;
+        base.push([cx + Math.cos(a) * corner, cy + Math.sin(a) * corner]);
+      }
+    }
+    const g = svg("g", {}, svg("polygon", {
+      points: points(base.map(([x, y]) => [x + .2, y + .2, -t - .5])), fill: "#000", opacity: .45, filter: "url(#float)" }));
+    base.forEach(([x1, y1], i) => {
+      const [x2, y2] = base[(i + 1) % base.length], nx = y2 - y1, ny = x1 - x2;
+      if (nx + ny <= 1e-9) return;
+      const dark = -.15 - .17 * Math.max(0, nx) / (Math.max(0, nx) + Math.max(0, ny));
+      const wall = (z0, z1, color) => face([[x1, y1, z0], [x2, y2, z0], [x2, y2, z1], [x1, y1, z1]], shade(color, dark));
+      g.append(wall(-t, -turf, PALETTE.soil), wall(-turf, 0, PALETTE.grass));
+    });
+    g.append(face(base.map(([x, y]) => [x, y, 0]), PALETTE.grass));
+    return g;
+  }
+
+  function launchPad() {
+    const [x, y] = PAD;
+    return svg("g", {},
+      disc(x, y, 0, 1.02, { fill: shade(PALETTE.curb, -.2) }), disc(x, y, .08, 1.02, { fill: PALETTE.curb }),
+      disc(x, y, .08, .9, { fill: PALETTE.pad }),
+      disc(x, y, .08, .72, { fill: "none", stroke: PALETTE.hazard, "stroke-width": 2.5, "stroke-dasharray": "7 5" }));
+  }
+  // Service tower behind the pad: two posts, platforms and a red light
+  function tower() {
+    const [x, y] = [PAD[0] - .15, PAD[1] - 1.3], g = svg("g", {}, softShadow(x + .2, y + .2, .3));
+    for (let z = 0; z < 2.4; z += .6) g.append(box(x, y, z, .12, .12, .6, PALETTE.roof), box(x + .34, y, z, .12, .12, .6, PALETTE.roof), box(x - .05, y - .05, z + .52, .56, .25, .07, PALETTE.hull));
+    const [cx, cy] = P(x + .23, y + .05, 2.62);
+    g.append(svg("circle", { cx, cy, r: 2.5, fill: "#e0675f" }));
+    return g;
+  }
+
+  // One colour per rocket: FNV-1a and the golden angle, as thread colours in KotlinView
+  function hash(channel) {
+    let h = 0x811c9dc5;
+    for (const c of channel) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+    return h >>> 0;
+  }
+  function color(channel) {
+    const hue = (hash(channel) * 137.508) % 360, a = .6 * .28;
+    const f = (n) => { const k = (n + hue / 30) % 12; return .72 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return "#" + [0, 8, 4].map((n) => Math.round(f(n) * 255).toString(16).padStart(2, "0")).join("");
+  }
+
+  // The rocket is drawn around (0, 0), its base in the middle of the pad
+  function ship(tint) {
+    const rx = 11, ry = 6.3;
+    const tube = (z0, z1, c) => svg("g", {},
+      svg("path", { d: `M ${-rx} ${-z0} V ${-z1} H ${rx} V ${-z0} A ${rx} ${ry} 0 0 1 ${-rx} ${-z0} Z`, fill: shade(c, -.06) }),
+      svg("path", { d: `M ${rx * .15} ${-z0 + ry} V ${-z1 + ry} A ${rx} ${ry} 0 0 0 ${rx} ${-z1} V ${-z0} A ${rx} ${ry} 0 0 1 ${rx * .15} ${-z0 + ry} Z`, fill: shade(c, -.24) }));
+    const fin = (side) => svg("path", { d: `M ${side * rx * .8} -20 L ${side * (rx + 9)} 1 V 7 L ${side * rx * .7} 3 Z`, fill: shade(tint, side < 0 ? -.12 : -.35) });
+    const flame = svg("g", { class: "flame" },
+      svg("path", { d: "M -7 5 Q -9 18 0 32 Q 9 18 7 5 Z", fill: "#f2a65a" }), svg("path", { d: "M -4 6 Q -5 14 0 21 Q 5 14 4 6 Z", fill: "#ffe39a" }));
+    return svg("g", {}, flame, fin(-1), fin(1), tube(0, 46, PALETTE.hull), tube(7, 14, tint),
+      svg("path", { d: `M ${-rx} -46 Q ${-rx} -62 0 -72 Q ${rx} -62 ${rx} -46 A ${rx} ${ry} 0 0 1 ${-rx} -46 Z`, fill: tint }),
+      svg("path", { d: `M ${rx * .15} ${-46 + ry} Q 5 -58 0 -72 Q ${rx} -62 ${rx} -46 A ${rx} ${ry} 0 0 1 ${rx * .15} ${-46 + ry} Z`, fill: shade(tint, -.2) }),
+      svg("circle", { cx: -2, cy: -29, r: 5, fill: shade(PALETTE.hull, -.25) }), svg("circle", { cx: -2, cy: -29, r: 3.6, fill: PALETTE.glass }));
+  }
+  function wreck(tint) {
+    const g = svg("g", {}, svg("ellipse", { rx: 24, ry: 13, fill: "#4a4d55" }), svg("ellipse", { cy: 1, rx: 15, ry: 8, fill: "#33363d" }));
+    for (const [x, y, a, c] of [[-13, -2, 25, PALETTE.hull], [9, 4, -30, tint], [2, -5, 70, PALETTE.hull]]) {
+      g.append(svg("rect", { x: x - 6, y: y - 4, width: 12, height: 7, rx: 2, fill: shade(c, -.15), transform: `rotate(${a} ${x} ${y})` }));
+    }
+    for (const [x, y, r] of [[-3, -16, 7], [4, -28, 9], [-2, -43, 11]]) g.append(svg("circle", { cx: x, cy: y, r, fill: "#c9ced6", opacity: .55 }));
+    return g;
+  }
+
+  const actors = new Set();
+  // Adds a diorama of one rocket to host. update({speed, exploded}) moves the rocket, remove() stops the animation.
+  function create(host, channel) {
+    const blur = (id, d) => svg("filter", { id, x: "-40%", y: "-40%", width: "180%", height: "180%" }, svg("feGaussianBlur", { stdDeviation: d }));
+    const left = P(0, SLAB.d)[0] - 10, right = P(SLAB.w, 0)[0] + 10, top = P(...PAD, RISE)[1] - 84, bottom = P(SLAB.w, SLAB.d)[1] + 40;
+    const root = svg("svg", { viewBox: `${left} ${top} ${right - left} ${bottom - top}`, "aria-hidden": "true" },
+      svg("defs", {}, blur("soft", 2.2), blur("float", 7)), slab());
+    // Seeded by the channel: islands differ, but each one looks the same after a reload
+    let seed = hash(channel) % 2147483646 + 1;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    random();
+    const green = () => PALETTE.greens[Math.floor(random() * 4)];
+    for (let i = 0; i < 16; i++) {
+      const u = .4 + random() * (SLAB.w - .8), v = random() < .5 ? .3 + random() * .5 : 3.85 + random() * .3;
+      const [cx, cy] = P(...(random() < .5 ? [u, v] : [v, u]));
+      root.append(svg("circle", { cx, cy, r: 1.8, fill: PALETTE.flowers[Math.floor(random() * 4)] }));
+    }
+    const big = (x, y) => random() < .5 ? pine(x, y, .95 + random() * .2) : tree(x, y, .85 + random() * .2, green());
+    root.append(launchPad(), big(.75, .9), tower(), bush(3.7, .8, .9, green()), big(.6, 2.6));
+    const [x, y] = P(...PAD, .08), tint = color(channel);
+    const shadow = svg("ellipse", { cx: x + 6, cy: y + 2, rx: 15, ry: 8, fill: PALETTE.shadow, filter: "url(#soft)" });
+    const a = { root, x, y, z: 0, target: 0, exploded: false, shadow, node: ship(tint) };
+    root.append(shadow, a.node, bush(.7, 3.8, .9, green()), bush(3.8, 3.7, .8, green()));
+    host.append(root);
+    actors.add(a);
+    let fresh = true;
+    return {
+      update({ speed, exploded }) {
+        if (exploded && !a.exploded) {
+          const node = wreck(tint);
+          a.node.replaceWith(node);
+          a.node = node;
+          if (!fresh) boom(root, x, y - a.z * S);
+          a.z = 0;
+        }
+        fresh = false;
+        a.exploded = exploded;
+        a.target = exploded ? 0 : RISE * Math.max(0, Math.min(1, speed / TOP_SPEED));
+      },
+      remove() { actors.delete(a); },
+    };
+  }
+
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  function boom(root, x, y) {
+    if (still.matches) return;
+    [["#f2a65a", 0, 0], ["#ffe39a", -12, -8], ["#e88f7a", 13, -4], ["#c9ced6", 2, -16]].forEach(([fill, dx, dy], i) => {
+      const puff = svg("circle", { cx: x + dx, cy: y + dy - 25, r: 6, fill });
+      root.append(puff);
+      puff.animate([{ r: "6px", opacity: 1 }, { r: "38px", opacity: 0 }], { duration: 700 + i * 120, easing: "ease-out" }).onfinish = () => puff.remove();
+    });
+  }
+  let last = 0;
+  function tick(now) {
+    const k = still.matches ? 1 : 1 - Math.exp(-Math.min(now - last, 100) / 350);
+    last = now;
+    for (const a of actors) {
+      a.z += (a.target - a.z) * k;
+      if (Math.abs(a.target - a.z) < .002) a.z = a.target;
+      const sway = a.exploded || still.matches || !a.z ? 0 : Math.sin(now / 600 + a.x) * 1.2;
+      a.node.setAttribute("transform", `translate(${a.x.toFixed(2)} ${(a.y - a.z * S + sway).toFixed(2)})`);
+      a.shadow.setAttribute("opacity", a.exploded ? 0 : (.3 - .05 * a.z).toFixed(3));
+      const flame = a.node.querySelector(".flame");
+      if (flame) flame.setAttribute("transform", `scale(1 ${a.z ? (still.matches ? 1 : 1 + Math.sin(now / 45 + a.x) * .12) : 0})`);
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  return { create, color };
+})();
+
+// ---------- Messages ----------
+
+const TYPES = ["Falcon-9", "Soyuz", "Ariane-6", "Electron"];
+const MISSIONS = ["ARTEMIS", "SHUTTLE_MIR", "APOLLO", "VOYAGER", "GEMINI"];
+const pick = (items) => items[Math.floor(Math.random() * items.length)];
+const $ = (id) => document.getElementById(id);
+
+// Rockets launched from this page: {channel, next, sent: [number], held: [message]}, newest first.
+// The API does not return message numbers, so the page counts them itself.
+let mine = JSON.parse(localStorage.getItem("rockets") || "[]");
+let states = new Map();
+const OFFLINE = "the service is not responding";
+const save = () => localStorage.setItem("rockets", JSON.stringify(mine));
+
+async function deliver(rocket, message) {
+  const number = message.metadata.messageNumber;
+  try {
+    await backend.send(message);
+    rocket.held = rocket.held.filter((m) => m.metadata.messageNumber !== number);
+    rocket.sent.push(number);
+    $("error").textContent = "";
+  } catch (err) {
+    $("error").textContent = `message #${number} was not delivered: ${err.message}`;
+  }
+  save();
+  await refresh();
+}
+
+function act(rocket, messageType, message) {
+  const envelope = {
+    metadata: { channel: rocket.channel, messageNumber: rocket.next++, messageTime: new Date().toISOString(), messageType },
+    message,
+  };
+  // Held until delivered: a failed message can be sent again, so no gap is left in the numbers.
+  rocket.held.push(envelope);
+  save();
+  return deliver(rocket, envelope);
+}
+
+async function refresh() {
+  try {
+    states = new Map((await backend.list()).map((r) => [r.channel, r]));
+    if ($("error").textContent === OFFLINE) $("error").textContent = "";
+  } catch {
+    $("error").textContent ||= OFFLINE;
+  }
+  render();
+}
+
+// ---------- Tiles ----------
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.append(...children);
+  return node;
+}
+function button(text, className, onClick) {
+  const node = el("button", className, text);
+  node.onclick = onClick;
+  return node;
+}
+
+function body(rocket) {
+  const state = states.get(rocket.channel);
+  const exploded = state?.status === "EXPLODED";
+  const root = el("div", "body");
+
+  const info = el("div", "info", el("span", "name", state?.type ?? "rocket"));
+  if (state) info.append(el("span", "speed", state.speed.toLocaleString("en")), el("span", "dim", state.mission));
+  else info.append(el("span", "dim", "waiting for #1"));
+  if (exploded) info.append(el("span", "fail", state.explosionReason));
+
+  const newMission = () => act(rocket, "RocketMissionChanged", { newMission: pick(MISSIONS.filter((m) => m !== state?.mission)) });
+  const actions = exploded
+    ? el("div", "actions", button("remove", "", () => { mine = mine.filter((r) => r !== rocket); save(); render(); }))
+    : el("div", "actions",
+      button("faster", "", () => act(rocket, "RocketSpeedIncreased", { by: 1000 })),
+      button("slower", "", () => act(rocket, "RocketSpeedDecreased", { by: 1000 })),
+      button("mission", "", newMission),
+      button("explode", "danger", () => act(rocket, "RocketExploded", { reason: "PRESSURE_VESSEL_FAILURE" })));
+  root.append(info, actions);
+
+  if (rocket.held.length) {
+    const missing = Math.min(...rocket.held.map((m) => m.metadata.messageNumber));
+    const waiting = rocket.sent.filter((n) => n > missing).sort((a, b) => a - b);
+    const messages = el("div", "messages", ...rocket.held.map((m) =>
+      button(`retry #${m.metadata.messageNumber}`, "retry", () => deliver(rocket, m))));
+    if (waiting.length) messages.append(el("span", "dim", `${waiting.map((n) => "#" + n).join(", ")} waiting for #${missing}`));
+    root.append(messages);
+  }
+  return root;
+}
+
+const tiles = new Map(); // channel -> {root, scene, drawn}; a tile lives as long as its rocket, so the flight is smooth
+function render() {
+  for (const [channel, t] of tiles) {
+    if (mine.some((r) => r.channel === channel)) continue;
+    t.scene.remove();
+    t.root.remove();
+    tiles.delete(channel);
+  }
+  for (const rocket of [...mine].reverse()) {
+    let t = tiles.get(rocket.channel);
+    if (!t) {
+      const picture = el("div", "scene");
+      t = { root: el("article", "tile", picture, el("div", "body")), scene: Scene.create(picture, rocket.channel), drawn: "" };
+      t.root.style.setProperty("--rocket", Scene.color(rocket.channel));
+      tiles.set(rocket.channel, t);
+      $("rockets").prepend(t.root);
+    }
+    const state = states.get(rocket.channel);
+    const key = JSON.stringify([rocket, state]);
+    if (key === t.drawn) continue; // the page polls every second, redraw only on change
+    t.drawn = key;
+    const old = t.root.querySelector(".body"), focused = [...old.querySelectorAll("button")].indexOf(document.activeElement);
+    const fresh = body(rocket);
+    old.replaceWith(fresh);
+    if (focused >= 0) fresh.querySelectorAll("button")[focused]?.focus();
+    t.scene.update({ speed: state?.speed ?? 0, exploded: state?.status === "EXPLODED" });
+  }
+}
+
+$("launch").onclick = () => {
+  const rocket = { channel: crypto.randomUUID(), next: 1, sent: [], held: [] };
+  mine.unshift(rocket);
+  act(rocket, "RocketLaunched", { type: pick(TYPES), launchSpeed: 1000, mission: pick(MISSIONS) });
+};
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
