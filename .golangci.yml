@@ -28,6 +28,7 @@ linters:
 formatters:
   enable:
     - gci
+    - gofmt
   settings:
     gci:
       sections:
